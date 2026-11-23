@@ -111,10 +111,12 @@ async def generate_comfyui(
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
     neg = negative or "blurry, low quality, deformed, bad anatomy, extra fingers"
+    rating = "rating_explicit, " if use_nsfw_lora else ""
+    full_prompt = rating + "score_9, score_8_up, score_7_up, " + prompt
 
     workflow = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors"}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "ponyV6XL.safetensors"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": full_prompt, "clip": ["4", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
