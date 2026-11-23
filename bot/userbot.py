@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
+import os
 import random
+import tempfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -115,11 +116,13 @@ class Userbot:
             )
             if image is not None:
                 await self._typing(entity, "upload_photo")
-                await self.client.send_file(
-                    entity,
-                    io.BytesIO(image),
-                    caption=bubbles[0] if bubbles else None,
-                )
+                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
+                    f.write(image)
+                    path = f.name
+                try:
+                    await self.client.send_file(entity, path, caption=bubbles[0] if bubbles else None)
+                finally:
+                    os.unlink(path)
                 await self.db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
 
         await self.db.set_last_interaction(user_id, now.isoformat())
