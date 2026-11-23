@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     userbot_phone: str | None = None
     userbot_session: str = "userbot_session"
 
+    # RunPod (self-hosted image generation)
+    runpod_api_key: str | None = None
+    runpod_comfyui_url: str | None = None
+    runpod_comfyui_password: str | None = None
+
     @property
     def db_path(self) -> str:
         """Extract the plain SQLite file path from the SQLAlchemy-style URL."""

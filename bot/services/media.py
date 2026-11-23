@@ -6,7 +6,9 @@ return ``None`` and the chat handler falls back to text.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import random
 import shutil
 import subprocess
 import tempfile
@@ -92,9 +94,82 @@ def _mp3_to_ogg(mp3: bytes) -> bytes | None:
         return destination.read()
 
 
-async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
-    """Generate a selfie via FAL (configurable model + optional NSFW LoRA)."""
+async def generate_comfyui(
+    prompt: str,
+    *,
+    use_nsfw_lora: bool = False,
+    negative: str = "",
+    width: int = 832,
+    height: int = 1216,
+    steps: int = 30,
+    cfg: float = 7.0,
+) -> bytes | None:
+    """Generate an image via a self-hosted ComfyUI (RunPod), uncensored."""
     settings = get_settings()
+    if not settings.runpod_comfyui_url:
+        return None
+    url = settings.runpod_comfyui_url.rstrip("/")
+    headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
+    neg = negative or "blurry, low quality, deformed, bad anatomy, extra fingers"
+
+    workflow = {
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["8", 0]}},
+    }
+
+    if use_nsfw_lora:
+        workflow["10"] = {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}}
+        workflow["3"]["inputs"]["model"] = ["10", 0]
+        workflow["6"]["inputs"]["clip"] = ["10", 1]
+        workflow["7"]["inputs"]["clip"] = ["10", 1]
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        try:
+            r = await client.post(url + "/prompt", json={"prompt": workflow}, headers=headers)
+            r.raise_for_status()
+            pid = r.json().get("prompt_id")
+        except Exception:
+            logger.exception("ComfyUI submit failed")
+            return None
+        if not pid:
+            return None
+        for _ in range(200):
+            await asyncio.sleep(2)
+            try:
+                r2 = await client.get(url + "/history/" + pid, headers=headers)
+                h = r2.json().get(pid)
+            except Exception:
+                continue
+            if h:
+                if h.get("status", {}).get("status_str") == "error":
+                    return None
+                images = h.get("outputs", {}).get("9", {}).get("images", [])
+                if images:
+                    img = images[0]
+                    try:
+                        r3 = await client.get(
+                            url + "/view?filename=" + img["filename"]
+                            + "&subfolder=" + img.get("subfolder", "") + "&type=output",
+                            headers=headers,
+                        )
+                        r3.raise_for_status()
+                        return r3.content
+                    except Exception:
+                        logger.exception("ComfyUI image download failed")
+                        return None
+    return None
+
+
+async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
+    """Generate a selfie (RunPod ComfyUI if configured, else FAL)."""
+    settings = get_settings()
+    if settings.runpod_comfyui_url:
+        return await generate_comfyui(prompt, use_nsfw_lora=use_nsfw_lora)
     if not settings.fal_key:
         return None
     url = f"https://fal.run/{settings.fal_model}"
