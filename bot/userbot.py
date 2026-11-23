@@ -15,7 +15,7 @@ from telethon.tl.functions.messages import SetTypingRequest
 
 from bot.config import get_settings
 from bot.db.database import Database
-from bot.handlers.chat import _is_nsfw_request, _should_selfie
+from bot.handlers.chat import _is_nsfw_request, _should_selfie, _should_voice
 from bot.persona import build_selfie_prompt, build_system_prompt
 from bot.services import llm, media
 from bot.services.memory import MemoryService
@@ -124,6 +124,21 @@ class Userbot:
                 finally:
                     os.unlink(path)
                 await self.db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
+
+        # Optional voice note
+        if _should_voice(combined):
+            audio = await media.synthesize_voice(bubbles[0])
+            if audio is not None:
+                data, ext = audio
+                await self._typing(entity, "record_voice")
+                with tempfile.NamedTemporaryFile(suffix="." + ext, delete=False) as f:
+                    f.write(data)
+                    path = f.name
+                try:
+                    await self.client.send_file(entity, path, voice_note=(ext == "ogg"))
+                finally:
+                    os.unlink(path)
+                await self.db.add_message(user_id, "assistant", f"[voice note] {bubbles[0]}")
 
         await self.db.set_last_interaction(user_id, now.isoformat())
         await self.memory.maybe_extract_facts(user_id)
