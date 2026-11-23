@@ -167,11 +167,82 @@ async def generate_comfyui(
     return None
 
 
+async def generate_comfyui_faceid(
+    prompt: str,
+    *,
+    negative: str = "",
+    width: int = 832,
+    height: int = 1216,
+    steps: int = 30,
+    cfg: float = 7.0,
+) -> bytes | None:
+    """Generate via ComfyUI + IP-Adapter FaceID using the reference face (uncensored)."""
+    settings = get_settings()
+    if not settings.runpod_comfyui_url:
+        return None
+    url = settings.runpod_comfyui_url.rstrip("/")
+    headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
+    neg = negative or "blurry, low quality, deformed, bad anatomy, extra fingers"
+    full_prompt = "rating_explicit, score_9, score_8_up, score_7_up, " + prompt
+
+    workflow = {
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "ponyV6XL.safetensors"}},
+        "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
+        "11": {"class_type": "IPAdapterUnifiedLoaderFaceID", "inputs": {"model": ["4", 0], "preset": "FACEID PLUS V2", "lora_strength": 0.6, "provider": "CUDA"}},
+        "12": {"class_type": "IPAdapterInsightFaceLoader", "inputs": {"provider": "CUDA", "model_name": "buffalo_l"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": full_prompt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+        "13": {"class_type": "IPAdapterFaceID", "inputs": {"model": ["11", 0], "ipadapter": ["11", 1], "image": ["1", 0], "insightface": ["12", 0], "weight": 1.0, "weight_faceidv2": 1.0, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0, "embeds_scaling": "V only"}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "3": {"class_type": "KSampler", "inputs": {"model": ["13", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura_faceid", "images": ["8", 0]}},
+    }
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        try:
+            r = await client.post(url + "/prompt", json={"prompt": workflow}, headers=headers)
+            r.raise_for_status()
+            pid = r.json().get("prompt_id")
+        except Exception:
+            logger.exception("ComfyUI FaceID submit failed")
+            return None
+        if not pid:
+            return None
+        for _ in range(200):
+            await asyncio.sleep(2)
+            try:
+                r2 = await client.get(url + "/history/" + pid, headers=headers)
+                h = r2.json().get(pid)
+            except Exception:
+                continue
+            if h:
+                if h.get("status", {}).get("status_str") == "error":
+                    return None
+                images = h.get("outputs", {}).get("9", {}).get("images", [])
+                if images:
+                    img = images[0]
+                    try:
+                        r3 = await client.get(
+                            url + "/view?filename=" + img["filename"]
+                            + "&subfolder=" + img.get("subfolder", "") + "&type=output",
+                            headers=headers,
+                        )
+                        r3.raise_for_status()
+                        return r3.content
+                    except Exception:
+                        logger.exception("ComfyUI FaceID image download failed")
+                        return None
+    return None
+
+
 async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
     """Generate a selfie (RunPod ComfyUI if configured, else FAL)."""
     settings = get_settings()
     if settings.runpod_comfyui_url:
-        return await generate_comfyui(prompt, use_nsfw_lora=use_nsfw_lora)
+        if use_nsfw_lora:
+            return await generate_comfyui_faceid(prompt)
+        return await generate_comfyui(prompt, use_nsfw_lora=False)
     if not settings.fal_key:
         return None
     url = f"https://fal.run/{settings.fal_model}"
