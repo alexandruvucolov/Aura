@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import random
 from datetime import datetime
@@ -13,8 +14,9 @@ from telethon.tl.functions.messages import SetTypingRequest
 
 from bot.config import get_settings
 from bot.db.database import Database
-from bot.persona import build_system_prompt
-from bot.services import llm
+from bot.handlers.chat import _is_nsfw_request, _should_selfie
+from bot.persona import build_selfie_prompt, build_system_prompt
+from bot.services import llm, media
 from bot.services.memory import MemoryService
 
 logger = logging.getLogger(__name__)
@@ -103,6 +105,22 @@ class Userbot:
             await asyncio.sleep(pause)
             await self.client.send_message(entity, bubble)
             await self.db.add_message(user_id, "assistant", bubble)
+
+        # Optional selfie / picture
+        if _should_selfie(combined):
+            nsfw = _is_nsfw_request(combined, self.settings.nsfw_trigger)
+            image = await media.generate_selfie(
+                build_selfie_prompt(combined, nsfw=nsfw),
+                use_nsfw_lora=nsfw,
+            )
+            if image is not None:
+                await self._typing(entity, "upload_photo")
+                await self.client.send_file(
+                    entity,
+                    io.BytesIO(image),
+                    caption=bubbles[0] if bubbles else None,
+                )
+                await self.db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
 
         await self.db.set_last_interaction(user_id, now.isoformat())
         await self.memory.maybe_extract_facts(user_id)
