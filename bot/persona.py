@@ -133,6 +133,7 @@ def build_selfie_prompt(context: str, nsfw: bool = False) -> str:
     if nsfw:
         prompt = (
             f"Full body photograph of {SELFIE_APPEARANCE_BASE}, standing upright, "
+            f"full length shot, whole body in frame from head to feet, feet visible, "
             f"soft warm indoor lighting, photorealistic, entire body visible from head to toe"
         )
     else:
