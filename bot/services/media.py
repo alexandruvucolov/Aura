@@ -268,9 +268,10 @@ async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | N
     settings = get_settings()
     if use_nsfw_lora:
         if settings.runpod_comfyui_url:
+            # No LoRA: "Loras-000007" was pinning the composition to upper body.
+            # Juggernaut + explicit prompt handles nudity on its own.
             return await generate_comfyui(
                 prompt,
-                use_nsfw_lora=True,
                 width=640,
                 height=1536,
             )
