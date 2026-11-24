@@ -110,7 +110,7 @@ async def generate_comfyui(
         return None
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
-    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality"
+    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, upper body, half body, torso, headshot, from waist up"
 
     workflow = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
@@ -123,7 +123,7 @@ async def generate_comfyui(
     }
 
     if use_nsfw_lora:
-        workflow["10"] = {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}}
+        workflow["10"] = {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.3, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}}
         workflow["3"]["inputs"]["model"] = ["10", 0]
         workflow["6"]["inputs"]["clip"] = ["10", 1]
         workflow["7"]["inputs"]["clip"] = ["10", 1]
@@ -268,7 +268,12 @@ async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | N
     settings = get_settings()
     if use_nsfw_lora:
         if settings.runpod_comfyui_url:
-            return await generate_comfyui_faceid(prompt)
+            return await generate_comfyui(
+                prompt,
+                use_nsfw_lora=True,
+                width=640,
+                height=1536,
+            )
         return None
     return await generate_gpt_image(
         prompt,
