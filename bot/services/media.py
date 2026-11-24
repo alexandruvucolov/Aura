@@ -185,10 +185,11 @@ async def generate_comfyui_faceid(
     workflow = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
         "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
-        "11": {"class_type": "IPAdapterUnifiedLoaderFaceID", "inputs": {"model": ["4", 0], "preset": "FACEID PLUS V2", "lora_strength": 0.6, "provider": "CUDA"}},
+        "14": {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}},
+        "11": {"class_type": "IPAdapterUnifiedLoaderFaceID", "inputs": {"model": ["14", 0], "preset": "FACEID PLUS V2", "lora_strength": 0.6, "provider": "CUDA"}},
         "12": {"class_type": "IPAdapterInsightFaceLoader", "inputs": {"provider": "CUDA", "model_name": "buffalo_l"}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["14", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["14", 1]}},
         "13": {"class_type": "IPAdapterFaceID", "inputs": {"model": ["11", 0], "ipadapter": ["11", 1], "image": ["1", 0], "insightface": ["12", 0], "weight": 1.0, "weight_faceidv2": 1.0, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0, "embeds_scaling": "V only"}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"model": ["13", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
@@ -233,35 +234,44 @@ async def generate_comfyui_faceid(
     return None
 
 
-async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
-    """Generate a selfie (RunPod ComfyUI if configured, else FAL)."""
+async def generate_gpt_image(
+    prompt: str,
+    *,
+    reference_url: str | None = None,
+    quality: str = "low",
+) -> bytes | None:
+    """Generate a portrait via OpenAI GPT Image (FAL) with optional face reference."""
     settings = get_settings()
-    if settings.runpod_comfyui_url:
-        if use_nsfw_lora:
-            return await generate_comfyui_faceid(prompt)
-        return await generate_comfyui(prompt, use_nsfw_lora=False)
     if not settings.fal_key:
         return None
-    url = f"https://fal.run/{settings.fal_model}"
+    model = "openai/gpt-image-2/edit" if reference_url else "openai/gpt-image-2"
+    url = f"https://fal.run/{model}"
     headers = {"Authorization": f"Key {settings.fal_key}"}
-    payload = {"prompt": prompt, "image_size": "portrait_4_3", "num_images": 1}
-    if settings.fal_quality:
-        payload["quality"] = settings.fal_quality
-    if use_nsfw_lora and settings.fal_lora_url and "sdxl" in settings.fal_model:
-        payload["loras"] = [{"path": settings.fal_lora_url, "scale": settings.fal_lora_scale}]
+    payload = {"prompt": prompt, "image_size": "portrait_4_3", "num_images": 1, "quality": quality}
+    if reference_url:
+        payload["image_urls"] = [reference_url]
     try:
         async with httpx.AsyncClient(timeout=300) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
-        image_url = data["images"][0]["url"]
-        async with httpx.AsyncClient(timeout=60) as client:
-            image = await client.get(image_url)
+            image = await client.get(data["images"][0]["url"])
             image.raise_for_status()
             return image.content
-    except httpx.HTTPStatusError as exc:
-        logger.exception("FAL image generation failed: %s", exc.response.text[:500])
-        return None
     except Exception:
-        logger.exception("FAL image generation failed")
+        logger.exception("GPT Image generation failed")
         return None
+
+
+async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
+    """Generate a selfie: SFW via GPT Image (reference face), NSFW via ComfyUI FaceID."""
+    settings = get_settings()
+    if use_nsfw_lora:
+        if settings.runpod_comfyui_url:
+            return await generate_comfyui_faceid(prompt)
+        return None
+    return await generate_gpt_image(
+        prompt,
+        reference_url=settings.reference_image_url,
+        quality=settings.fal_quality or "low",
+    )

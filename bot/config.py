@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     fal_lora_url: str | None = None
     fal_lora_scale: float = 1.0
     fal_quality: str = "low"  # GPT Image quality: low / medium / high / auto
+    reference_image_url: str | None = None  # face reference for GPT Image selfies
     nsfw_trigger: str = "goala"  # comma-separated trigger words for NSFW selfies
     selfie_nsfw_prompt: str = ""  # NSFW prompt suffix (filled by you)
 
