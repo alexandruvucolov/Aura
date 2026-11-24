@@ -234,6 +234,72 @@ async def generate_comfyui_faceid(
     return None
 
 
+async def generate_comfyui_reactor(
+    prompt: str,
+    *,
+    width: int = 832,
+    height: int = 1216,
+    steps: int = 35,
+    cfg: float = 5.0,
+) -> bytes | None:
+    """Generate a full-body image, then swap the reference face on with ReActor."""
+    settings = get_settings()
+    if not settings.runpod_comfyui_url:
+        return None
+    url = settings.runpod_comfyui_url.rstrip("/")
+    headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
+    neg = "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, upper body, half body, torso, headshot, from waist up, cowboy shot, medium shot, legs cut off, body part closeup"
+
+    workflow = {
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
+        "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 2}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura_reactor", "images": ["10", 0]}},
+    }
+
+    async with httpx.AsyncClient(timeout=300) as client:
+        try:
+            r = await client.post(url + "/prompt", json={"prompt": workflow}, headers=headers)
+            r.raise_for_status()
+            pid = r.json().get("prompt_id")
+        except Exception:
+            logger.exception("ComfyUI ReActor submit failed")
+            return None
+        if not pid:
+            return None
+        for _ in range(200):
+            await asyncio.sleep(2)
+            try:
+                r2 = await client.get(url + "/history/" + pid, headers=headers)
+                h = r2.json().get(pid)
+            except Exception:
+                continue
+            if h:
+                if h.get("status", {}).get("status_str") == "error":
+                    logger.error("ComfyUI ReActor errored: %s", str(h.get("status", {}))[:500])
+                    return None
+                images = h.get("outputs", {}).get("9", {}).get("images", [])
+                if images:
+                    img = images[0]
+                    try:
+                        r3 = await client.get(
+                            url + "/view?filename=" + img["filename"]
+                            + "&subfolder=" + img.get("subfolder", "") + "&type=output",
+                            headers=headers,
+                        )
+                        r3.raise_for_status()
+                        return r3.content
+                    except Exception:
+                        logger.exception("ComfyUI ReActor image download failed")
+                        return None
+    return None
+
+
 async def generate_gpt_image(
     prompt: str,
     *,
@@ -268,8 +334,11 @@ async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | N
     settings = get_settings()
     if use_nsfw_lora:
         if settings.runpod_comfyui_url:
-            # No LoRA: "Loras-000007" was pinning the composition to upper body.
-            # Juggernaut + explicit prompt handles nudity on its own.
+            # Try ReActor face swap first (correct face + full body); fall back to no-face.
+            swapped = await generate_comfyui_reactor(prompt)
+            if swapped:
+                return swapped
+            logger.warning("ReActor face swap failed; falling back to no-face generation")
             return await generate_comfyui(
                 prompt,
                 width=832,
