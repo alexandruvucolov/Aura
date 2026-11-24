@@ -110,13 +110,11 @@ async def generate_comfyui(
         return None
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
-    neg = negative or "blurry, low quality, deformed, bad anatomy, extra fingers"
-    rating = "rating_explicit, " if use_nsfw_lora else ""
-    full_prompt = rating + "score_9, score_8_up, score_7_up, " + prompt
+    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality"
 
     workflow = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "ponyV6XL.safetensors"}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": full_prompt, "clip": ["4", 1]}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
@@ -182,15 +180,14 @@ async def generate_comfyui_faceid(
         return None
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
-    neg = negative or "blurry, low quality, deformed, bad anatomy, extra fingers"
-    full_prompt = "rating_explicit, score_9, score_8_up, score_7_up, " + prompt
+    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality"
 
     workflow = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "ponyV6XL.safetensors"}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
         "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
         "11": {"class_type": "IPAdapterUnifiedLoaderFaceID", "inputs": {"model": ["4", 0], "preset": "FACEID PLUS V2", "lora_strength": 0.6, "provider": "CUDA"}},
         "12": {"class_type": "IPAdapterInsightFaceLoader", "inputs": {"provider": "CUDA", "model_name": "buffalo_l"}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": full_prompt, "clip": ["4", 1]}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
         "13": {"class_type": "IPAdapterFaceID", "inputs": {"model": ["11", 0], "ipadapter": ["11", 1], "image": ["1", 0], "insightface": ["12", 0], "weight": 1.0, "weight_faceidv2": 1.0, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0, "embeds_scaling": "V only"}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
