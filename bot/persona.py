@@ -22,11 +22,11 @@ PERSONA_BIO = (
 DELIMITER = "|||"
 
 # Fixed appearance used to keep selfies visually consistent (FAL Flux).
-SELFIE_APPEARANCE = (
+SELFIE_APPEARANCE_BASE = (
     "a Romanian woman in her early thirties with long wavy dyed blonde hair, warm brown eyes, "
-    "light olive skin, a small silver nose stud and soft natural makeup, "
-    "wearing casual cozy clothes"
+    "light olive skin, a small silver nose stud and soft natural makeup"
 )
+SELFIE_APPEARANCE = SELFIE_APPEARANCE_BASE + ", wearing casual cozy clothes"
 
 
 def _compute_age(now: datetime, birthdate: str) -> int:
@@ -130,11 +130,17 @@ Acum este {now.strftime('%A, %B %d la %H:%M')} ({settings.timezone}).
 def build_selfie_prompt(context: str, nsfw: bool = False) -> str:
     """Build a selfie prompt that keeps Aura's look consistent (optionally NSFW)."""
     settings = get_settings()
-    prompt = (
-        f"Selfie photo of {SELFIE_APPEARANCE}, taken from a slightly high angle, "
-        f"soft warm indoor lighting, photorealistic, looking at the camera with a "
-        f"playful smile"
-    )
+    if nsfw:
+        prompt = (
+            f"Full body photograph of {SELFIE_APPEARANCE_BASE}, standing upright, "
+            f"soft warm indoor lighting, photorealistic, entire body visible from head to toe"
+        )
+    else:
+        prompt = (
+            f"Selfie photo of {SELFIE_APPEARANCE}, taken from a slightly high angle, "
+            f"soft warm indoor lighting, photorealistic, looking at the camera with a "
+            f"playful smile"
+        )
     if nsfw and settings.selfie_nsfw_prompt.strip():
         prompt += ", " + settings.selfie_nsfw_prompt.strip().strip(",")
     return prompt + f". Mood/context: {context[:120]}"

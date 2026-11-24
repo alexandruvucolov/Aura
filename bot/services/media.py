@@ -169,8 +169,8 @@ async def generate_comfyui_faceid(
     prompt: str,
     *,
     negative: str = "",
-    width: int = 832,
-    height: int = 1216,
+    width: int = 768,
+    height: int = 1344,
     steps: int = 30,
     cfg: float = 7.0,
 ) -> bytes | None:
@@ -180,17 +180,17 @@ async def generate_comfyui_faceid(
         return None
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
-    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality"
+    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic"
 
     workflow = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
         "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
-        "14": {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}},
+        "14": {"class_type": "LoraLoader", "inputs": {"lora_name": "Loras-000007.safetensors", "strength_model": 1.3, "strength_clip": 1.0, "model": ["4", 0], "clip": ["4", 1]}},
         "11": {"class_type": "IPAdapterUnifiedLoaderFaceID", "inputs": {"model": ["14", 0], "preset": "FACEID PLUS V2", "lora_strength": 0.6, "provider": "CUDA"}},
         "12": {"class_type": "IPAdapterInsightFaceLoader", "inputs": {"provider": "CUDA", "model_name": "buffalo_l"}},
         "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["14", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["14", 1]}},
-        "13": {"class_type": "IPAdapterFaceID", "inputs": {"model": ["11", 0], "ipadapter": ["11", 1], "image": ["1", 0], "insightface": ["12", 0], "weight": 1.0, "weight_faceidv2": 1.0, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0, "embeds_scaling": "V only"}},
+        "13": {"class_type": "IPAdapterFaceID", "inputs": {"model": ["11", 0], "ipadapter": ["11", 1], "image": ["1", 0], "insightface": ["12", 0], "weight": 0.7, "weight_faceidv2": 0.7, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0, "embeds_scaling": "V only"}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"model": ["13", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
