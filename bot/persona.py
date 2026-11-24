@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from datetime import datetime
 
 from bot.config import get_settings
@@ -27,6 +28,18 @@ SELFIE_APPEARANCE_BASE = (
     "light olive skin, a small silver nose stud and soft natural makeup"
 )
 SELFIE_APPEARANCE = SELFIE_APPEARANCE_BASE + ", wearing casual cozy clothes"
+
+# Rotating scenes/poses for uncensored pictures (kept in English for the model).
+NSFW_SCENES = [
+    "lying on her back on a bed in a cozy bedroom, soft white sheets and pillows around her, looking at the camera",
+    "sitting on the edge of a bed in a dimly lit bedroom, leaning back on her hands, looking at the camera",
+    "kneeling upright on a bed in a romantic bedroom, glancing back over her shoulder at the camera",
+    "standing by a large window in a sunlit bedroom with sheer curtains, looking at the camera",
+    "reclining on a sofa in a warm living room, one arm resting above her head, looking at the camera",
+    "leaning back against a bedroom wall, hands behind her head, looking at the camera",
+    "on all fours on a bed with rumpled white sheets in a cozy bedroom, looking at the camera",
+    "sitting in a plush armchair in a dim cozy room, legs slightly parted, looking at the camera",
+]
 
 
 def _compute_age(now: datetime, birthdate: str) -> int:
@@ -131,10 +144,11 @@ def build_selfie_prompt(context: str, nsfw: bool = False) -> str:
     """Build a selfie prompt that keeps Aura's look consistent (optionally NSFW)."""
     settings = get_settings()
     if nsfw:
+        scene = random.choice(NSFW_SCENES)
         prompt = (
-            f"(full body shot:1.4), (full length:1.3), (head to toe:1.3), (long legs:1.3), (feet visible:1.3), "
-            f"photograph of {SELFIE_APPEARANCE_BASE}, standing upright, "
-            f"entire body in frame from head to feet, face clearly visible, "
+            f"(full body shot:1.4), (full body in frame:1.3), (head to toe:1.3), "
+            f"photograph of {SELFIE_APPEARANCE_BASE}, {scene}, "
+            f"entire body visible from head to feet, face clearly visible, "
             f"soft warm lighting, photorealistic"
         )
     else:
