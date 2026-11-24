@@ -101,8 +101,8 @@ async def generate_comfyui(
     negative: str = "",
     width: int = 832,
     height: int = 1216,
-    steps: int = 30,
-    cfg: float = 7.0,
+    steps: int = 35,
+    cfg: float = 5.0,
 ) -> bytes | None:
     """Generate an image via a self-hosted ComfyUI (RunPod), uncensored."""
     settings = get_settings()
@@ -110,14 +110,14 @@ async def generate_comfyui(
         return None
     url = settings.runpod_comfyui_url.rstrip("/")
     headers = {"Authorization": "Bearer " + (settings.runpod_comfyui_password or "")}
-    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, upper body, half body, torso, headshot, from waist up"
+    neg = negative or "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, upper body, half body, torso, headshot, from waist up, cowboy shot, medium shot, legs cut off, body part closeup"
 
     workflow = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
         "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
-        "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
+        "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["8", 0]}},
     }
@@ -272,8 +272,8 @@ async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | N
             # Juggernaut + explicit prompt handles nudity on its own.
             return await generate_comfyui(
                 prompt,
-                width=640,
-                height=1536,
+                width=832,
+                height=1216,
             )
         return None
     return await generate_gpt_image(
