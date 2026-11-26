@@ -30,20 +30,24 @@ async def synthesize_voice(text: str) -> tuple[bytes, str] | None:
     the result plays as a real Telegram voice note; otherwise returns ``mp3``.
     """
     settings = get_settings()
+    logger.info("TTS start: provider=%s text_len=%d", settings.tts_provider, len(text))
     if settings.tts_provider == "elevenlabs":
         mp3 = await _elevenlabs_tts(text, settings)
     else:
         mp3 = await _edge_tts(text, settings.edge_voice)
+    logger.info("TTS mp3 result: %s", "None/empty" if not mp3 else f"{len(mp3)}B")
     if not mp3:
         return None
 
     if shutil.which("ffmpeg"):
         try:
-            ogg = _mp3_to_ogg(mp3)
+            ogg = await _mp3_to_ogg(mp3)
             if ogg:
+                logger.info("TTS converted to ogg: %dB", len(ogg))
                 return ogg, "ogg"
         except Exception:
             logger.exception("ffmpeg MP3 → Ogg conversion failed")
+    logger.info("TTS returning mp3 fallback: %dB", len(mp3))
     return mp3, "mp3"
 
 
@@ -79,17 +83,31 @@ async def _edge_tts(text: str, voice: str) -> bytes | None:
         return None
 
 
-def _mp3_to_ogg(mp3: bytes) -> bytes | None:
+async def _mp3_to_ogg(mp3: bytes) -> bytes | None:
     with tempfile.NamedTemporaryFile(suffix=".mp3") as source, tempfile.NamedTemporaryFile(
         suffix=".ogg"
     ) as destination:
         source.write(mp3)
         source.flush()
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", source.name, "-c:a", "libopus", "-b:a", "64k", destination.name],
-            check=True,
-            capture_output=True,
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg",
+            "-y",
+            "-i",
+            source.name,
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "64k",
+            destination.name,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+        if proc.returncode != 0:
+            logger.warning("ffmpeg failed (%s): %s", proc.returncode, stderr.decode(errors="replace")[:200])
+            return None
         destination.seek(0)
         return destination.read()
 

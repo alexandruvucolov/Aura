@@ -98,6 +98,7 @@ class Debouncer:
 
         if _should_voice(combined):
             audio = await media.synthesize_voice(bubbles[0])
+            logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
             if audio is not None:
                 data, extension = audio
                 await bot.send_chat_action(user_id, action="record_voice")
@@ -106,6 +107,7 @@ class Debouncer:
                 else:
                     await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
                 await db.add_message(user_id, "assistant", f"[voice note] {bubbles[0]}")
+                logger.info("VOICE handler: sent OK")
 
         await db.set_last_interaction(user_id, now.isoformat())
         await container.memory.maybe_extract_facts(user_id)
