@@ -16,6 +16,7 @@ Last working version: git commit `574d905` (rotating bedroom scenes + ReActor fa
 This volume survives pod stop/terminate, so a new pod gets everything automatically:
 - Checkpoints: `JuggernautXL_V9.safetensors`, `ponyV6XL.safetensors`, `sd_xl_base_1.0.safetensors`
 - ReActor plugin: `custom_nodes/ComfyUI-ReActor` (SFW filter patched off in `scripts/reactor_sfw.py` → `nsfw_image` returns False)
+- ReActor deps: `onnx` + `onnxruntime-gpu` installed in the venv `.venv-cu132` (the venv uses `--system-site-packages`, so `onnx` must be force-installed with `--ignore-installed` or it silently skips to the ephemeral system copy)
 - Models: `models/insightface/inswapper_128.onnx`, `models/facerestore_models/GFPGANv1.*.pth`
 - Reference face: `input/aura_reference.jpg`
 - ComfyUI venv: `.venv-cu132`
