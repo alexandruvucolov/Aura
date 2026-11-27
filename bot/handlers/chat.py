@@ -9,7 +9,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.container import Container
 from bot.persona import build_selfie_prompt, build_system_prompt
@@ -24,6 +24,12 @@ DEBOUNCE_MAX = 4.0
 TYPING_CHAR_SECONDS = 0.05
 TYPING_MAX_SECONDS = 4.0
 TYPING_MIN_SECONDS = 0.4
+
+
+def _paywall_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Vezi Premium 💎", callback_data="open_premium")]]
+    )
 
 
 class Debouncer:
@@ -84,30 +90,41 @@ class Debouncer:
         # 2) Then send optional media (selfie / voice) as follow-ups.
         if _should_selfie(combined):
             nsfw = _is_nsfw_request(combined, container.settings.nsfw_trigger)
-            image = await media.generate_selfie(
-                build_selfie_prompt(combined, nsfw=nsfw),
-                use_nsfw_lora=nsfw,
-            )
-            if image is not None:
-                await bot.send_chat_action(user_id, action="upload_photo")
-                await bot.send_photo(
-                    user_id, BufferedInputFile(image, filename="selfie.jpg"),
-                    caption=bubbles[0] if bubbles else None,
+            kind = "nsfw" if nsfw else "sfw"
+            access = await container.billing.check(user_id, kind)
+            if not access.allowed:
+                await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
+            else:
+                image = await media.generate_selfie(
+                    build_selfie_prompt(combined, nsfw=nsfw),
+                    use_nsfw_lora=nsfw,
                 )
-                await db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
+                if image is not None:
+                    await bot.send_chat_action(user_id, action="upload_photo")
+                    await bot.send_photo(
+                        user_id, BufferedInputFile(image, filename="selfie.jpg"),
+                        caption=bubbles[0] if bubbles else None,
+                    )
+                    await db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
+                    await container.billing.commit(user_id, kind, access)
 
         if _should_voice(combined):
-            audio = await media.synthesize_voice(bubbles[0])
-            logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
-            if audio is not None:
-                data, extension = audio
-                await bot.send_chat_action(user_id, action="record_voice")
-                if extension == "ogg":
-                    await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
-                else:
-                    await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
-                await db.add_message(user_id, "assistant", f"[voice note] {bubbles[0]}")
-                logger.info("VOICE handler: sent OK")
+            access = await container.billing.check(user_id, "voice")
+            if not access.allowed:
+                await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
+            else:
+                audio = await media.synthesize_voice(bubbles[0])
+                logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
+                if audio is not None:
+                    data, extension = audio
+                    await bot.send_chat_action(user_id, action="record_voice")
+                    if extension == "ogg":
+                        await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
+                    else:
+                        await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
+                    await db.add_message(user_id, "assistant", f"[voice note] {bubbles[0]}")
+                    await container.billing.commit(user_id, "voice", access)
+                    logger.info("VOICE handler: sent OK")
 
         await db.set_last_interaction(user_id, now.isoformat())
         await container.memory.maybe_extract_facts(user_id)

@@ -10,6 +10,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from bot.config import Settings
     from bot.db.database import Database
+    from bot.services.billing import BillingService
     from bot.services.memory import MemoryService
 
 
@@ -19,4 +20,5 @@ class Container:
     db: "Database"
     bot: "Bot"
     memory: "MemoryService"
+    billing: "BillingService"
     debouncer: Any = None

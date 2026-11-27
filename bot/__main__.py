@@ -11,8 +11,9 @@ from aiogram.types import BotCommand
 from bot.config import get_settings
 from bot.container import Container
 from bot.db.database import Database
-from bot.handlers import chat, commands
+from bot.handlers import chat, commands, payments
 from bot.middlewares import ContainerMiddleware
+from bot.services.billing import BillingService
 from bot.services.memory import MemoryService
 from bot.services.scheduler import CheckinScheduler
 
@@ -41,13 +42,15 @@ async def main() -> None:
 
     bot = Bot(token=settings.bot_token)
     memory = MemoryService(db)
-    container = Container(settings=settings, db=db, bot=bot, memory=memory)
+    billing = BillingService(db, settings)
+    container = Container(settings=settings, db=db, bot=bot, memory=memory, billing=billing)
     container.debouncer = chat.Debouncer(container)
     scheduler = CheckinScheduler(container)
 
     dp = Dispatcher()
     dp.message.middleware(ContainerMiddleware(container))
     dp.include_router(commands.router)
+    dp.include_router(payments.router)
     dp.include_router(chat.router)
 
     async def on_startup() -> None:

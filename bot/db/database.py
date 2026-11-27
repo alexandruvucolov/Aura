@@ -20,7 +20,19 @@ CREATE TABLE IF NOT EXISTS users (
     user_id INTEGER PRIMARY KEY,
     last_interaction TEXT,
     checkin_cooldown_until TEXT,
-    messages_since_extraction INTEGER NOT NULL DEFAULT 0
+    messages_since_extraction INTEGER NOT NULL DEFAULT 0,
+    tier TEXT NOT NULL DEFAULT 'free',
+    premium_until TEXT,
+    nsfw_credits INTEGER NOT NULL DEFAULT 0,
+    age_verified INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS usage (
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, kind, day)
 );
 
 CREATE TABLE IF NOT EXISTS facts (
@@ -54,7 +66,22 @@ class Database:
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(SCHEMA)
+        await self._migrate()
         await self._conn.commit()
+
+    async def _migrate(self) -> None:
+        """Add billing columns to pre-existing users tables."""
+        cursor = await self._conn.execute("PRAGMA table_info(users)")
+        cols = {row["name"] for row in await cursor.fetchall()}
+        await cursor.close()
+        for name, ddl in (
+            ("tier", "TEXT NOT NULL DEFAULT 'free'"),
+            ("premium_until", "TEXT"),
+            ("nsfw_credits", "INTEGER NOT NULL DEFAULT 0"),
+            ("age_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in cols:
+                await self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -167,5 +194,66 @@ class Database:
     async def delete_fact(self, user_id: int, fact_id: int) -> None:
         await self.conn.execute(
             "DELETE FROM facts WHERE user_id = ? AND id = ?", (user_id, fact_id)
+        )
+        await self.conn.commit()
+
+    # ── billing / entitlements ─────────────────────────────────────────
+    async def get_billing(self, user_id: int) -> dict | None:
+        cursor = await self.conn.execute(
+            "SELECT user_id, tier, premium_until, nsfw_credits, age_verified "
+            "FROM users WHERE user_id = ?",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return dict(row) if row else None
+
+    async def set_tier(self, user_id: int, tier: str, premium_until: str) -> None:
+        await self.conn.execute(
+            "INSERT INTO users (user_id, tier, premium_until) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "tier = excluded.tier, premium_until = excluded.premium_until",
+            (user_id, tier, premium_until),
+        )
+        await self.conn.commit()
+
+    async def add_nsfw_credits(self, user_id: int, count: int) -> None:
+        await self.conn.execute(
+            "INSERT INTO users (user_id, nsfw_credits) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "nsfw_credits = nsfw_credits + excluded.nsfw_credits",
+            (user_id, count),
+        )
+        await self.conn.commit()
+
+    async def consume_nsfw_credit(self, user_id: int) -> None:
+        await self.conn.execute(
+            "UPDATE users SET nsfw_credits = MAX(0, nsfw_credits - 1) WHERE user_id = ?",
+            (user_id,),
+        )
+        await self.conn.commit()
+
+    async def set_age_verified(self, user_id: int) -> None:
+        await self.conn.execute(
+            "INSERT INTO users (user_id, age_verified) VALUES (?, 1) "
+            "ON CONFLICT(user_id) DO UPDATE SET age_verified = 1",
+            (user_id,),
+        )
+        await self.conn.commit()
+
+    async def get_usage(self, user_id: int, kind: str, day: str) -> int:
+        cursor = await self.conn.execute(
+            "SELECT count FROM usage WHERE user_id = ? AND kind = ? AND day = ?",
+            (user_id, kind, day),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return int(row["count"]) if row else 0
+
+    async def increment_usage(self, user_id: int, kind: str, day: str) -> None:
+        await self.conn.execute(
+            "INSERT INTO usage (user_id, kind, day, count) VALUES (?, ?, ?, 1) "
+            "ON CONFLICT(user_id, kind, day) DO UPDATE SET count = count + 1",
+            (user_id, kind, day),
         )
         await self.conn.commit()
