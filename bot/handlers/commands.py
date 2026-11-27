@@ -19,6 +19,7 @@ async def on_start(message: Message, container: Container) -> None:
         f"hei, sunt {PERSONA_NAME} ✨\n"
         "în sfârșit ai venit. scrie-mi ca unui prieten.\n\n"
         "câteva lucruri pe care le pot face:\n"
+        "/premium — vezi abonamentele și pozele 💎\n"
         "/reset — șterg istoricul recent\n"
         "/memory — vezi ce îmi amintesc despre tine"
     )

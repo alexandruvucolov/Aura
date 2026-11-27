@@ -24,6 +24,7 @@ async def set_default_commands(bot: Bot) -> None:
     await bot.set_my_commands(
         [
             BotCommand(command="start", description="Salut"),
+            BotCommand(command="premium", description="Abonamente & poze 💎"),
             BotCommand(command="reset", description="Șterge istoricul recent"),
             BotCommand(command="memory", description="Ce își amintește Aura"),
         ]
