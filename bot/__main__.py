@@ -50,6 +50,7 @@ async def main() -> None:
 
     dp = Dispatcher()
     dp.message.middleware(ContainerMiddleware(container))
+    dp.callback_query.middleware(ContainerMiddleware(container))
     dp.include_router(commands.router)
     dp.include_router(payments.router)
     dp.include_router(chat.router)
