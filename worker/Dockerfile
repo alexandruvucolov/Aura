@@ -3,6 +3,10 @@
 
 FROM runpod/worker-comfyui:5.10.0-base
 
+# libGL is required by opencv-python (pulled by ReActor/insightface); without it
+# the worker crashes at startup with "libGL.so.1: cannot open shared object".
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+
 # Install the ReActor face-swap custom node
 RUN comfy-node-install https://github.com/Gourieff/ComfyUI-ReActor.git
 
