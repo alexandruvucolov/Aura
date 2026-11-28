@@ -1,0 +1,14 @@
+# Maps ComfyUI's model directories onto Aura's network volume.
+# The volume (fg4g1kcntw) is mounted at /runpod-volume and contains the
+# ComfyUI install under runpod-slim/ComfyUI (from the original pod).
+aura_volume:
+    base_path: /runpod-volume/runpod-slim/ComfyUI
+    checkpoints: models/checkpoints
+    loras: models/loras
+    vae: models/vae
+    insightface: models/insightface
+    facerestore_models: models/facerestore_models
+    ipadapter: models/ipadapter
+    clip_vision: models/clip_vision
+    controlnet: models/controlnet
+    embeddings: models/embeddings
