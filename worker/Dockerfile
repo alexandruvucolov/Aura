@@ -6,6 +6,9 @@ FROM runpod/worker-comfyui:5.11.0-base
 # Install the ReActor face-swap custom node
 RUN comfy-node-install https://github.com/Gourieff/ComfyUI-ReActor.git
 
+# ReActor runtime deps (onnxruntime-gpu + insightface are not in its requirements.txt)
+RUN python -m pip install --no-cache-dir onnxruntime-gpu insightface onnx
+
 # Disable ReActor's built-in NSFW content filter (return False immediately)
 RUN sed -i '/^def nsfw_image(/a\    return False' /comfyui/custom_nodes/ComfyUI-ReActor/scripts/reactor_sfw.py
 
