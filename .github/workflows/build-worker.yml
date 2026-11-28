@@ -45,6 +45,8 @@ jobs:
           context: worker
           file: worker/Dockerfile
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ghcr.io/${{ github.repository_owner }}/aura-worker:latest
             ghcr.io/${{ github.repository_owner }}/aura-worker:${{ github.sha }}
