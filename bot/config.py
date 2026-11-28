@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     runpod_api_key: str | None = None
     runpod_comfyui_url: str | None = None
     runpod_comfyui_password: str | None = None
+    runpod_serverless_endpoint: str | None = None
 
     # Billing / monetization (Telegram Stars)
     owner_id: int | None = None  # full access for testing
