@@ -1,7 +1,7 @@
 # Custom RunPod serverless worker for Aura's NSFW pipeline (Juggernaut XL V9 + ReActor face swap).
 # Models live on the attached network volume (see extra_model_paths.yaml).
 
-FROM runpod/worker-comfyui:5.11.0-base
+FROM runpod/worker-comfyui:5.10.0-base
 
 # Install the ReActor face-swap custom node
 RUN comfy-node-install https://github.com/Gourieff/ComfyUI-ReActor.git
