@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from openai import AsyncOpenAI
 
 from bot.config import get_settings
@@ -41,8 +43,18 @@ async def chat(
 
 
 def split_bubbles(text: str, delimiter: str = "|||") -> list[str]:
-    """Split a reply on the bubble delimiter into clean, non-empty parts."""
-    return [part.strip() for part in text.split(delimiter) if part.strip()]
+    """Split a reply into clean, non-empty bubbles.
+
+    Uses the explicit ``delimiter`` first, then falls back to blank lines
+    (2+ newlines) so a model that skips the delimiter still gets split.
+    """
+    bubbles: list[str] = []
+    for part in text.split(delimiter):
+        for sub in re.split(r"\n\s*\n", part):
+            sub = sub.strip()
+            if sub:
+                bubbles.append(sub)
+    return bubbles
 
 
 async def extract_facts(conversation: list[dict], *, model: str | None = None) -> list[str]:
