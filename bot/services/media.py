@@ -259,8 +259,8 @@ async def generate_comfyui_faceid(
 async def generate_comfyui_serverless(
     prompt: str,
     *,
-    width: int = 832,
-    height: int = 1216,
+    width: int = 768,
+    height: int = 1344,
     steps: int = 35,
     cfg: float = 5.0,
 ) -> bytes | None:
@@ -270,7 +270,7 @@ async def generate_comfyui_serverless(
         return None
     endpoint = settings.runpod_serverless_endpoint
     headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
-    neg = "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, upper body, half body, torso, headshot, from waist up, cowboy shot, medium shot, legs cut off, body part closeup"
+    neg = "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, portrait, face closeup, upper body, half body, torso, headshot, from waist up, waist up, cowboy shot, medium shot, legs cut off, body part closeup"
 
     workflow = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
