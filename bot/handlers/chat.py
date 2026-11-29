@@ -121,7 +121,7 @@ class Debouncer:
             if not access.allowed:
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
             else:
-                audio = await media.synthesize_voice(bubbles[0])
+                audio = await media.synthesize_voice(" ".join(bubbles))
                 logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
                 if audio is not None:
                     data, extension = audio

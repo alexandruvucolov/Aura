@@ -10,6 +10,12 @@ from bot.config import get_settings
 
 _client: AsyncOpenAI | None = None
 
+# Markers some models prepend to bubbles (e.g. "(voice) hello") — stripped out.
+_VOICE_MARKER_RE = re.compile(
+    r"^[\[\(]\s*(?:voice|voce|voice\s*note|mesaj\s*vocal|audio)\s*[\]\)]\s*:?\s*",
+    re.IGNORECASE,
+)
+
 
 def get_client() -> AsyncOpenAI:
     """Return a lazily-created AsyncOpenAI client pointed at OpenRouter."""
@@ -51,7 +57,7 @@ def split_bubbles(text: str, delimiter: str = "|||") -> list[str]:
     bubbles: list[str] = []
     for part in text.split(delimiter):
         for sub in re.split(r"\n\s*\n", part):
-            sub = sub.strip()
+            sub = _VOICE_MARKER_RE.sub("", sub).strip()
             if sub:
                 bubbles.append(sub)
     return bubbles
