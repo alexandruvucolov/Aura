@@ -114,7 +114,6 @@ class Debouncer:
                     await bot.send_photo(
                         user_id, BufferedInputFile(image, filename="selfie.jpg"),
                     )
-                    await db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
                     await container.billing.commit(user_id, kind, access)
 
         if _should_voice(combined):
@@ -131,7 +130,6 @@ class Debouncer:
                         await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
                     else:
                         await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
-                    await db.add_message(user_id, "assistant", f"[voice note] {bubbles[0]}")
                     await container.billing.commit(user_id, "voice", access)
                     logger.info("VOICE handler: sent OK")
 
