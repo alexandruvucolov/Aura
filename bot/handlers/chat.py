@@ -113,7 +113,6 @@ class Debouncer:
                     await bot.send_chat_action(user_id, action="upload_photo")
                     await bot.send_photo(
                         user_id, BufferedInputFile(image, filename="selfie.jpg"),
-                        caption=bubbles[0] if bubbles else None,
                     )
                     await db.add_message(user_id, "assistant", f"[selfie] {bubbles[0] if bubbles else ''}")
                     await container.billing.commit(user_id, kind, access)
