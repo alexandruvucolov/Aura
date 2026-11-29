@@ -10,8 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
 # Install the ReActor face-swap custom node
 RUN comfy-node-install https://github.com/Gourieff/ComfyUI-ReActor.git
 
-# ReActor runtime deps (onnxruntime-gpu + insightface are not in its requirements.txt)
-RUN python -m pip install --no-cache-dir onnxruntime-gpu insightface onnx
+# NOTE: do NOT `pip install insightface` here — it pulls opencv-python (GUI)
+# and onnxruntime (CPU), which conflict with the base image and crash ComfyUI
+# at startup. ReActor's install.py already installs onnxruntime-gpu, and the
+# insightface models come from the network volume.
 
 # Disable ReActor's built-in NSFW content filter (return False immediately).
 # Uses a path-agnostic search because comfy-node-install may place the node
