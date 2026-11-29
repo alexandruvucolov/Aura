@@ -41,12 +41,16 @@ NSFW_SCENES = [
     "sitting in a plush armchair in a dim cozy room, legs slightly parted, looking at the camera",
 ]
 
-# Canned flirty teasers used if the NSFW text model fails or refuses.
+# Canned flirty teasers used for NSFW picture requests (reliable Romanian, never censored).
 NSFW_CANNED_REPLIES = [
     "mhm, abia astept sa ti-o trimit 😏|||stai putin, ma aranjez frumos pentru tine",
     "oh, iti place sa ma vezi asa? 😏|||stai asa, iti fac una pe placul tau imediat",
     "ce nerabdator esti 😘|||hai ca iti trimit acum, sa te bucuri de mine",
     "mmm ce obraznic esti 😏|||imi place... asteapta putin, iti pregatesc ceva special",
+    "imi place ca esti asa direct 😏|||gata, ma dezbrac de haine si iti trimit poza",
+    "doar pentru tine ma dezbrac 😘|||stai cuminte, vine imediat poza goala",
+    "ce dor imi e sa ma vezi goala 😏|||inchide ochii... glumesc, uite-o imediat",
+    "ti-o trimit cu drag 😘|||asteapta putin, sa iasa perfect pentru tine",
 ]
 
 

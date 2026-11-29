@@ -89,15 +89,18 @@ class Debouncer:
         system = build_system_prompt(now=now, elapsed_since_last=elapsed, facts=facts)
         history = await container.memory.get_context_messages(user_id)
 
-        # Use an uncensored model for NSFW picture requests (DeepSeek gets censored).
-        model = container.settings.nsfw_llm_model if nsfw_request else None
-        try:
-            reply = await llm.chat(
-                [{"role": "system", "content": system}, *history], model=model
-            )
-        except Exception:
-            logger.exception("LLM chat failed (model=%s)", model or container.settings.openrouter_model)
-            reply = random.choice(NSFW_CANNED_REPLIES) if nsfw_request else None
+        # NSFW picture requests use a canned flirty teaser (reliable Romanian,
+        # never censored) instead of the LLM.
+        if nsfw_request:
+            reply = random.choice(NSFW_CANNED_REPLIES)
+        else:
+            try:
+                reply = await llm.chat(
+                    [{"role": "system", "content": system}, *history]
+                )
+            except Exception:
+                logger.exception("LLM chat failed")
+                reply = None
         if not reply:
             return
         bubbles = llm.split_bubbles(reply) or [reply]

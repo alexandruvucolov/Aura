@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = "mistralai/mistral-small-24b-instruct-2501"
     summary_model: str = "openai/gpt-4o-mini"
-    nsfw_llm_model: str = "mistralai/mistral-small-3.1-24b-instruct"  # uncensored model for NSFW picture requests
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./companion.db"
