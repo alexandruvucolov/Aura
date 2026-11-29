@@ -26,6 +26,16 @@ TYPING_MAX_SECONDS = 4.0
 TYPING_MIN_SECONDS = 0.4
 
 
+async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
+    """Send text bubbles with human-like typing pauses and store them."""
+    for bubble in bubbles:
+        await bot.send_chat_action(user_id, action="typing")
+        pause = min(TYPING_MAX_SECONDS, max(TYPING_MIN_SECONDS, TYPING_CHAR_SECONDS * len(bubble)))
+        await asyncio.sleep(pause)
+        await bot.send_message(user_id, bubble)
+        await db.add_message(user_id, "assistant", bubble)
+
+
 def _paywall_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="Vezi Premium 💎", callback_data="open_premium")]]
@@ -66,7 +76,9 @@ class Debouncer:
         db = container.db
         bot = container.bot
         combined = "\n".join(texts)
-        nsfw_request = _should_selfie(combined) and _is_nsfw_request(
+        should_selfie = _should_selfie(combined)
+        should_voice = _should_voice(combined)
+        nsfw_request = should_selfie and _is_nsfw_request(
             combined, container.settings.nsfw_trigger
         )
 
@@ -90,16 +102,13 @@ class Debouncer:
             return
         bubbles = llm.split_bubbles(reply) or [reply]
 
-        # 1) Always send the text reply first so the user gets an answer immediately.
-        for bubble in bubbles:
-            await bot.send_chat_action(user_id, action="typing")
-            pause = min(TYPING_MAX_SECONDS, max(TYPING_MIN_SECONDS, TYPING_CHAR_SECONDS * len(bubble)))
-            await asyncio.sleep(pause)
-            await bot.send_message(user_id, bubble)
-            await db.add_message(user_id, "assistant", bubble)
+        # 1) Text reply — skipped for voice requests (the audio is the message).
+        voice_text = " ".join(bubbles)
+        if not should_voice:
+            await _send_bubbles(bot, db, user_id, bubbles)
 
         # 2) Then send optional media (selfie / voice) as follow-ups.
-        if _should_selfie(combined):
+        if should_selfie:
             kind = "nsfw" if nsfw_request else "sfw"
             access = await container.billing.check(user_id, kind)
             if not access.allowed:
@@ -116,12 +125,13 @@ class Debouncer:
                     )
                     await container.billing.commit(user_id, kind, access)
 
-        if _should_voice(combined):
+        if should_voice:
             access = await container.billing.check(user_id, "voice")
             if not access.allowed:
+                await _send_bubbles(bot, db, user_id, bubbles)
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
             else:
-                audio = await media.synthesize_voice(" ".join(bubbles))
+                audio = await media.synthesize_voice(voice_text)
                 logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
                 if audio is not None:
                     data, extension = audio
@@ -130,8 +140,12 @@ class Debouncer:
                         await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
                     else:
                         await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
+                    await db.add_message(user_id, "assistant", voice_text)
                     await container.billing.commit(user_id, "voice", access)
                     logger.info("VOICE handler: sent OK")
+                else:
+                    # TTS failed → fall back to text so the user still gets an answer.
+                    await _send_bubbles(bot, db, user_id, bubbles)
 
         await db.set_last_interaction(user_id, now.isoformat())
         await container.memory.maybe_extract_facts(user_id)
