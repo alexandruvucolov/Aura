@@ -61,7 +61,26 @@ class BillingService:
         return bool(row and row.get("age_verified"))
 
     async def grant(self, user_id: int, tier: str, days: int) -> None:
-        until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        """Grant or renew a subscription without downgrading or losing remaining days."""
+        now = datetime.now(timezone.utc)
+        tier_rank = {"free": 0, "premium": 1, "super": 2}
+        row = await self.db.get_billing(user_id)
+        current_tier = (row.get("tier") if row else "free") or "free"
+        current_until = row.get("premium_until") if row else None
+
+        # Never downgrade (e.g. a Super user buying "Premium" stays Super).
+        if tier_rank.get(tier, 0) < tier_rank.get(current_tier, 0):
+            tier = current_tier
+
+        # Renewals extend from the still-active expiry instead of resetting it.
+        base = now
+        if current_tier in ("premium", "super") and current_until and _is_future(current_until):
+            try:
+                base = datetime.fromisoformat(current_until)
+            except (ValueError, TypeError):
+                base = now
+
+        until = (base + timedelta(days=days)).isoformat()
         await self.db.set_tier(user_id, tier, until)
 
     async def add_credits(self, user_id: int, count: int) -> None:
