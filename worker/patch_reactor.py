@@ -1,15 +1,15 @@
-"""Disable ReActor's built-in NSFW content filter at build time.
+"""Replace ReActor's NSFW filter (reactor_sfw.py) with a stub.
 
-The filter lives in ``reactor_sfw.py``. Its path varies depending on how
-``comfy-node-install`` placed the node, so we locate it dynamically and make
-``nsfw_image`` return False immediately (never block).
+The original file imports `transformers` at the top, which isn't installed.
+We don't need the filter at all, so we overwrite the whole file.
 """
 
 import pathlib
 
+stub = "def nsfw_image(img_data, model_path: str):\n    return False\n"
+
 matches = list(pathlib.Path("/comfyui").rglob("reactor_sfw.py"))
 print("reactor_sfw.py matches:", matches)
-
 if not matches:
     print("custom_nodes contents:")
     for p in sorted(pathlib.Path("/comfyui/custom_nodes").iterdir()):
@@ -17,14 +17,6 @@ if not matches:
     raise SystemExit("reactor_sfw.py not found")
 
 for f in matches:
-    lines = f.read_text().splitlines()
-    if any(line.strip() == "return False" for line in lines[:10]):
-        print("already patched:", f)
-        continue
-    out = []
-    for line in lines:
-        out.append(line)
-        if line.startswith("def nsfw_image"):
-            out.append("    return False")
-    f.write_text("\n".join(out) + "\n")
-    print("patched:", f)
+    f.write_text(stub)
+    print("stubbed:", f)
+
