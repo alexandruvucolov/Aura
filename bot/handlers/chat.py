@@ -12,7 +12,7 @@ from aiogram import F, Router
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.container import Container
-from bot.persona import build_selfie_prompt, build_system_prompt
+from bot.persona import NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
 from bot.services import llm, media
 
 logger = logging.getLogger(__name__)
@@ -79,9 +79,13 @@ class Debouncer:
 
         # Use an uncensored model for NSFW picture requests (DeepSeek gets censored).
         model = container.settings.nsfw_llm_model if nsfw_request else None
-        reply = await llm.chat(
-            [{"role": "system", "content": system}, *history], model=model
-        )
+        try:
+            reply = await llm.chat(
+                [{"role": "system", "content": system}, *history], model=model
+            )
+        except Exception:
+            logger.exception("LLM chat failed (model=%s)", model or container.settings.openrouter_model)
+            reply = random.choice(NSFW_CANNED_REPLIES) if nsfw_request else None
         if not reply:
             return
         bubbles = llm.split_bubbles(reply) or [reply]
@@ -102,8 +106,8 @@ class Debouncer:
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
             else:
                 image = await media.generate_selfie(
-                    build_selfie_prompt(combined, nsfw=nsfw),
-                    use_nsfw_lora=nsfw,
+                    build_selfie_prompt(combined, nsfw=nsfw_request),
+                    use_nsfw_lora=nsfw_request,
                 )
                 if image is not None:
                     await bot.send_chat_action(user_id, action="upload_photo")

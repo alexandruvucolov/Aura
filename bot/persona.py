@@ -41,6 +41,14 @@ NSFW_SCENES = [
     "sitting in a plush armchair in a dim cozy room, legs slightly parted, looking at the camera",
 ]
 
+# Canned flirty teasers used if the NSFW text model fails or refuses.
+NSFW_CANNED_REPLIES = [
+    "mhm, abia astept sa ti-o trimit 😏|||stai putin, ma aranjez frumos pentru tine",
+    "oh, iti place sa ma vezi asa? 😏|||stai asa, iti fac una pe placul tau imediat",
+    "ce nerabdator esti 😘|||hai ca iti trimit acum, sa te bucuri de mine",
+    "mmm ce obraznic esti 😏|||imi place... asteapta putin, iti pregatesc ceva special",
+]
+
 
 def _compute_age(now: datetime, birthdate: str) -> int:
     birth = datetime.strptime(birthdate, "%Y-%m-%d")
