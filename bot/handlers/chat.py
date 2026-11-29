@@ -66,6 +66,9 @@ class Debouncer:
         db = container.db
         bot = container.bot
         combined = "\n".join(texts)
+        nsfw_request = _should_selfie(combined) and _is_nsfw_request(
+            combined, container.settings.nsfw_trigger
+        )
 
         tz = ZoneInfo(container.settings.timezone)
         now = datetime.now(tz)
@@ -74,7 +77,11 @@ class Debouncer:
         system = build_system_prompt(now=now, elapsed_since_last=elapsed, facts=facts)
         history = await container.memory.get_context_messages(user_id)
 
-        reply = await llm.chat([{"role": "system", "content": system}, *history])
+        # Use an uncensored model for NSFW picture requests (DeepSeek gets censored).
+        model = container.settings.nsfw_llm_model if nsfw_request else None
+        reply = await llm.chat(
+            [{"role": "system", "content": system}, *history], model=model
+        )
         if not reply:
             return
         bubbles = llm.split_bubbles(reply) or [reply]
@@ -89,8 +96,7 @@ class Debouncer:
 
         # 2) Then send optional media (selfie / voice) as follow-ups.
         if _should_selfie(combined):
-            nsfw = _is_nsfw_request(combined, container.settings.nsfw_trigger)
-            kind = "nsfw" if nsfw else "sfw"
+            kind = "nsfw" if nsfw_request else "sfw"
             access = await container.billing.check(user_id, kind)
             if not access.allowed:
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
