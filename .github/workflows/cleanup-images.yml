@@ -1,0 +1,26 @@
+name: Cleanup old worker images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old image versions (keep latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh api --paginate /user/packages/container/aura-worker/versions > /tmp/versions.json
+          echo "All versions:"
+          cat /tmp/versions.json | jq -r '.[] | "\(.id) tags=\(.metadata.container.tags)"'
+          echo "---"
+          for id in $(jq -r '.[] | select((.metadata.container.tags | index("latest")) | not) | .id' /tmp/versions.json); do
+            echo "deleting version $id"
+            gh api --method DELETE /user/packages/container/aura-worker/versions/$id || echo "  (failed, may need a PAT with delete:packages)"
+          done
+          echo "done"
