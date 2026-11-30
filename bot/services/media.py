@@ -26,6 +26,25 @@ ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech"
 REFERENCE_PATH = "/tmp/aura_reference.jpg"
 
 
+async def ensure_reference_image() -> None:
+    """Download the reference face to REFERENCE_PATH if it's missing locally."""
+    if os.path.exists(REFERENCE_PATH):
+        return
+    url = get_settings().reference_image_url
+    if not url:
+        logger.warning("No REFERENCE_IMAGE_URL configured; face swap will be skipped")
+        return
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            with open(REFERENCE_PATH, "wb") as f:
+                f.write(response.content)
+        logger.info("Downloaded reference face image (%d bytes)", len(response.content))
+    except Exception:
+        logger.exception("Failed to download reference face image")
+
+
 async def synthesize_voice(text: str) -> tuple[bytes, str] | None:
     """Return ``(audio_bytes, extension)`` or ``None`` if unavailable.
 
@@ -283,6 +302,8 @@ async def generate_comfyui_serverless(
         "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["10", 0]}},
     }
+
+    await ensure_reference_image()
 
     images_input = []
     if os.path.exists(REFERENCE_PATH):
