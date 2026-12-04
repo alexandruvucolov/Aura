@@ -29,6 +29,9 @@ for f in matches:
     reactor_dir = f.parent.parent
 
     # (2) Patch get_restorers() so the face-restore dropdown never triggers downloads.
+    #     This stops the GFPGAN/codeformer/GPEN auto-download (~1.3 GB) that times out
+    #     ComfyUI. Note: the buffalo_l insightface models (face detection) are still
+    #     downloaded on demand — those are actually needed and must NOT be disabled.
     nodes_py = reactor_dir / "nodes.py"
     if nodes_py.exists():
         with nodes_py.open("a") as nf:
@@ -40,17 +43,4 @@ for f in matches:
         print("patched get_restorers in:", nodes_py)
     else:
         print("WARNING: nodes.py not found at:", nodes_py)
-
-    # (3) Belt-and-suspenders: make the module-level download a no-op.
-    reactor_utils = reactor_dir / "reactor_utils.py"
-    if reactor_utils.exists():
-        with reactor_utils.open("a") as rf:
-            rf.write(
-                '\n\n# --- Aura patch: no-op download ---\n'
-                'def download(*args, **kwargs):\n'
-                '    return None\n'
-            )
-        print("patched download in:", reactor_utils)
-    else:
-        print("WARNING: reactor_utils.py not found at:", reactor_utils)
 
