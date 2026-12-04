@@ -53,6 +53,19 @@ NSFW_CANNED_REPLIES = [
     "ti-o trimit cu drag 😘|||asteapta putin, sa iasa perfect pentru tine",
 ]
 
+# Canned flirty teases used when the LLM returns empty (content-filtered) or
+# errors — Aura must never go silent, so she teases in-character instead.
+FALLBACK_REPLIES = [
+    "mhm, imi place cum gandesti 😏|||hai, continua... sunt toata atenta la tine",
+    "ce obraznic esti... dar nu ma supar deloc 😘|||spune-mi tot ce-ti trece prin cap",
+    "mmm, ma faci curioasa rau 😏|||hai, nu te opri acum",
+    "imi place cand esti asa direct 😘|||continua, sunt aici doar pentru tine",
+    "of, ma faci sa zambesc singura in pat 😊|||dar serios, spune-mi mai mult",
+    "stii ca ma aprinzi cand vorbesti asa? 😏|||hai, vreau sa aud tot",
+    "mmm si tu ma intrebi pe mine? 😏|||spune-mi tu ce ai vrea sa facem",
+    "imi place sa te aud asa 😘|||continua, nu ma lasa cu ochii-n soare",
+]
+
 
 def _compute_age(now: datetime, birthdate: str) -> int:
     birth = datetime.strptime(birthdate, "%Y-%m-%d")

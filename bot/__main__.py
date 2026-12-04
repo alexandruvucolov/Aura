@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import signal
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
@@ -65,10 +67,18 @@ async def main() -> None:
         await db.close()
 
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot, on_startup=on_startup, on_shutdown=on_shutdown)
+    await dp.start_polling(
+        bot, on_startup=on_startup, on_shutdown=on_shutdown, handle_signals=False
+    )
 
 
 def run() -> None:
+    # systemd sends SIGTERM on stop. aiogram's default signal handling stops
+    # polling but the process then hangs in asyncio.run()'s task cleanup until
+    # systemd SIGKILLs it ~90s later. Exit immediately instead — SQLite runs in
+    # WAL mode, so an immediate exit is safe.
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda signum, frame: os._exit(0))
     asyncio.run(main())
 
 

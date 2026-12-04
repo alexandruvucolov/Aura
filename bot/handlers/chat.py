@@ -12,7 +12,7 @@ from aiogram import F, Router
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.container import Container
-from bot.persona import NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
+from bot.persona import FALLBACK_REPLIES, NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
 from bot.services import llm, media
 
 logger = logging.getLogger(__name__)
@@ -101,8 +101,12 @@ class Debouncer:
             except Exception:
                 logger.exception("LLM chat failed")
                 reply = None
-        if not reply:
-            return
+            if not reply:
+                # DeepSeek's content filter returns empty for explicit requests,
+                # and a hard error would otherwise leave the user with silence.
+                # Fall back to a canned flirty tease so Aura always answers.
+                logger.warning("LLM returned empty (likely content filter) — using fallback")
+                reply = random.choice(FALLBACK_REPLIES)
         bubbles = llm.split_bubbles(reply) or [reply]
 
         # 1) Text reply — skipped for voice requests (the audio is the message).
