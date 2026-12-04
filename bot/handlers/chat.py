@@ -12,7 +12,15 @@ from aiogram import F, Router
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.container import Container
-from bot.persona import FALLBACK_REPLIES, IDENTITY_REPLIES, NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
+from bot.persona import (
+    FALLBACK_REPLIES,
+    IDENTITY_REPLIES,
+    NSFW_CANNED_REPLIES,
+    SELFIE_REPLIES,
+    VOICE_REPLIES,
+    build_selfie_prompt,
+    build_system_prompt,
+)
 from bot.services import llm, media
 
 logger = logging.getLogger(__name__)
@@ -90,10 +98,16 @@ class Debouncer:
         system = build_system_prompt(now=now, elapsed_since_last=elapsed, facts=facts)
         history = await container.memory.get_context_messages(user_id)
 
-        # NSFW picture requests use a canned flirty teaser (reliable Romanian,
-        # never censored) instead of the LLM.
+        # Media requests use canned in-character teasers (reliable, never
+        # censored) instead of the LLM — DeepSeek's filter otherwise refuses
+        # ("I can't send pictures / voice"). The photo/audio itself is still
+        # generated from the request below.
         if nsfw_request:
             reply = random.choice(NSFW_CANNED_REPLIES)
+        elif should_voice:
+            reply = random.choice(VOICE_REPLIES)
+        elif should_selfie:
+            reply = random.choice(SELFIE_REPLIES)
         else:
             try:
                 reply = await llm.chat(

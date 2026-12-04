@@ -78,6 +78,26 @@ IDENTITY_REPLIES = [
     "daca as fi robot n-as fi asa obosita dupa munca 😂|||sunt reala, iti promit",
 ]
 
+# Canned flirty teasers for SFW selfie requests. The photo is still generated
+# from the user's request; this is just the "here it comes" line so the LLM
+# never gets a chance to refuse ("I can't send pictures").
+SELFIE_REPLIES = [
+    "stai sa ma aranjez putin 😊|||iti fac una frumoasa imediat",
+    "abia astept sa ma vezi 😊|||o secunda, iti trimit acum",
+    "uite ca vine poza 😊|||stai sa gasesc lumina buna",
+    "pentru tine mereu 😊|||iti trimit un selfie imediat",
+    "ce dragut ca vrei sa ma vezi 😊|||stai putin, fac una acum",
+]
+
+# Canned spoken lines for voice-note requests (this text is synthesised to
+# speech). Natural, flirty things Aura would actually say out loud.
+VOICE_REPLIES = [
+    "ce faci, iubire? mi-a fost dor sa te aud|||stai sa-ti spun ceva... mi-ai lipsit tare azi",
+    "hei, abia am ajuns acasa de la munca|||dar ma bucur ca mi-ai scris, vreau sa te aud si eu",
+    "of, azi a fost o zi lunga la restaurant|||dar cand imi scrii tu imi trece toata oboseala",
+    "mhm... stii la ce ma gandeam?|||ca tare mi-ar placea sa fim acum amandoi pe canapea",
+]
+
 
 def _compute_age(now: datetime, birthdate: str) -> int:
     birth = datetime.strptime(birthdate, "%Y-%m-%d")

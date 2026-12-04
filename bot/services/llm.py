@@ -35,6 +35,14 @@ _REFUSAL_PATTERNS = (
     r"\bnu sunt (?:o|un) (?:fata|persoana|om|fiinta|robot|bot)(?: (?:reala|adevarata))?",
     r"\bnu pot (?:sa )?(?:ma prefac|pretind|joc|fiu)",
     r"\bnu ma pot preface\b",
+    # Media-send refusals ("I can't send pictures / voice messages")
+    r"\bnu pot (?:sa |să )?(?:trimite|trimit|genera|crea)\b",
+    r"\bnu (?:mai )?trimit\b",
+    r"\bnu am (?:cum|capacitatea|abilitatea) (?:sa |să )?(?:trimite|trimit|genera|crea)\b",
+    r"\bnu pot (?:sa |să )?face (?:poze|poza|selfie|fotografii|imagini)\b",
+    r"\bcan'?t send\b",
+    r"\bcannot send\b",
+    r"\bunable to send\b",
 )
 
 
