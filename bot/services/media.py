@@ -298,10 +298,19 @@ async def generate_comfyui_serverless(
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
-        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["8", 0]}},
+        "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
+        "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["10", 0]}},
     }
 
-    payload = {"input": {"workflow": workflow}}
+    await ensure_reference_image()
+
+    images_input = []
+    if os.path.exists(REFERENCE_PATH):
+        with open(REFERENCE_PATH, "rb") as f:
+            images_input = [{"name": "aura_reference.jpg", "image": base64.b64encode(f.read()).decode()}]
+
+    payload = {"input": {"workflow": workflow, "images": images_input}}
 
     try:
         async with httpx.AsyncClient(timeout=60) as client:
