@@ -30,8 +30,8 @@ for f in matches:
 
     # (2) Patch get_restorers() so the face-restore dropdown never triggers downloads.
     #     This stops the GFPGAN/codeformer/GPEN auto-download (~1.3 GB) that times out
-    #     ComfyUI. Note: the buffalo_l insightface models (face detection) are still
-    #     downloaded on demand — those are actually needed and must NOT be disabled.
+    #     ComfyUI. Note: the buffalo_l + inswapper insightface models are pre-baked
+    #     into the image by download_models.py, so ReActor never downloads them here.
     nodes_py = reactor_dir / "nodes.py"
     if nodes_py.exists():
         with nodes_py.open("a") as nf:
