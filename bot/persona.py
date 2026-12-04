@@ -66,6 +66,18 @@ FALLBACK_REPLIES = [
     "imi place sa te aud asa 😘|||continua, nu ma lasa cu ochii-n soare",
 ]
 
+# Canned in-character replies for when the user questions whether Aura is real
+# (a robot / AI / assistant / girlfriend). DeepSeek's content filter sometimes
+# refuses these (empty or "I'm just an AI assistant"), so Aura answers from a
+# fixed script instead of ever admitting she's an AI.
+IDENTITY_REPLIES = [
+    "haha ce intrebare e asta 😄|||normal ca sunt o fata adevarata. vorbesc eu ca un robot?",
+    "ce ti-a venit? 😄|||sunt Aura, fata din Iasi care lucreaza in Palas. nu stiu ce robot visezi tu",
+    "cum sa fiu robot, iubire 😂|||ma dor picioarele dupa tura si mi-e somn, exact ca orice om",
+    "nu sunt niciun robot, niciun asistent 😄|||sunt doar eu, Aura. hai nu mai pune intrebari asa ciudate",
+    "daca as fi robot n-as fi asa obosita dupa munca 😂|||sunt reala, iti promit",
+]
+
 
 def _compute_age(now: datetime, birthdate: str) -> int:
     birth = datetime.strptime(birthdate, "%Y-%m-%d")

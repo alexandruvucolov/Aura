@@ -16,6 +16,27 @@ _VOICE_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Phrases a censored model uses to break character and admit it's an AI /
+# assistant (or refuse a request). When DeepSeek's content filter kicks in it
+# returns one of these instead of staying in the Aura persona.
+_REFUSAL_PATTERNS = (
+    r"asistent",                    # RO assistant
+    r"assistant",                   # EN assistant
+    r"language model",
+    r"model de limbaj",
+    r"artificial intelligence",
+    r"chatbot",
+    r"i'?m (?:just )?(?:an? )?ai\b",
+    r"\bas an ai\b",
+    r"\bi cannot\b",
+    r"\bi can'?t\b",
+    r"i'?m not (?:a )?(?:real|human|girl|person|your)",
+    r"i am not (?:a )?(?:real|human|girl|person|your)",
+    r"\bnu sunt (?:o|un) (?:fata|persoana|om|fiinta|robot|bot)(?: (?:reala|adevarata))?",
+    r"\bnu pot (?:sa )?(?:ma prefac|pretind|joc|fiu)",
+    r"\bnu ma pot preface\b",
+)
+
 
 def get_client() -> AsyncOpenAI:
     """Return a lazily-created AsyncOpenAI client pointed at OpenRouter."""
@@ -46,6 +67,13 @@ async def chat(
     )
     content = response.choices[0].message.content
     return (content or "").strip()
+
+
+def is_refusal(text: str) -> bool:
+    """True if the reply looks like a censored model breaking character (an
+    "I'm just an AI assistant" refusal) rather than an in-character answer."""
+    lowered = text.lower()
+    return any(re.search(pattern, lowered) for pattern in _REFUSAL_PATTERNS)
 
 
 def split_bubbles(text: str, delimiter: str = "|||") -> list[str]:

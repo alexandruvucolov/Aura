@@ -12,7 +12,7 @@ from aiogram import F, Router
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.container import Container
-from bot.persona import FALLBACK_REPLIES, NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
+from bot.persona import FALLBACK_REPLIES, IDENTITY_REPLIES, NSFW_CANNED_REPLIES, build_selfie_prompt, build_system_prompt
 from bot.services import llm, media
 
 logger = logging.getLogger(__name__)
@@ -81,6 +81,7 @@ class Debouncer:
         nsfw_request = should_selfie and _is_nsfw_request(
             combined, container.settings.nsfw_trigger
         )
+        identity_question = any(k in combined.lower() for k in IDENTITY_KEYWORDS)
 
         tz = ZoneInfo(container.settings.timezone)
         now = datetime.now(tz)
@@ -101,12 +102,12 @@ class Debouncer:
             except Exception:
                 logger.exception("LLM chat failed")
                 reply = None
-            if not reply:
-                # DeepSeek's content filter returns empty for explicit requests,
-                # and a hard error would otherwise leave the user with silence.
-                # Fall back to a canned flirty tease so Aura always answers.
-                logger.warning("LLM returned empty (likely content filter) — using fallback")
-                reply = random.choice(FALLBACK_REPLIES)
+            if not reply or llm.is_refusal(reply):
+                # DeepSeek's content filter returns empty — or a "I'm just an AI
+                # assistant" refusal — for identity/romantic questions. Fall back
+                # to a canned in-character answer so Aura never breaks character.
+                logger.warning("LLM returned empty/refusal (content filter) — using fallback")
+                reply = random.choice(IDENTITY_REPLIES if identity_question else FALLBACK_REPLIES)
         bubbles = llm.split_bubbles(reply) or [reply]
 
         # 1) Text reply — skipped for voice requests (the audio is the message).
@@ -157,6 +158,13 @@ class Debouncer:
         await db.set_last_interaction(user_id, now.isoformat())
         await container.memory.maybe_extract_facts(user_id)
 
+
+IDENTITY_KEYWORDS = (
+    "robot", "chatbot", "asistent", "program", "esti un ai", "esti ai",
+    "esti o fata", "esti fata", "esti reala", "esti adevarata", "esti un om",
+    "esti om", "esti o persoana", "esti persoana", "iubita mea", "esti iubita",
+    "esti un bot", "esti bot",
+)
 
 VOICE_KEYWORDS = (
     "voice note", "voice message", "mesaj vocal", "trimite-mi un mesaj vocal",
