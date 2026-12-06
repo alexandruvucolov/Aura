@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     runpod_comfyui_url: str | None = None
     runpod_comfyui_password: str | None = None
     runpod_serverless_endpoint: str | None = None
+    nsfw_checkpoint: str = "RealVisXL_V5.0_fp16.safetensors"  # primary NSFW SDXL model
+    nsfw_checkpoint_fallback: str = "JuggernautXL_V9.safetensors"  # used if the primary fails
 
     # Billing / monetization (Telegram Stars)
     owner_id: int | None = None  # full access for testing

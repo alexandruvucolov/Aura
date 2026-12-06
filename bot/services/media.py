@@ -286,25 +286,17 @@ async def generate_comfyui_serverless(
     steps: int = 35,
     cfg: float = 5.0,
 ) -> bytes | None:
-    """Generate via RunPod serverless (Juggernaut + ReActor face swap)."""
+    """Generate via RunPod serverless (SDXL checkpoint + ReActor face swap).
+
+    Tries the primary checkpoint first and falls back to the secondary one if
+    the job fails (e.g. the primary checkpoint isn't present on the volume).
+    """
     settings = get_settings()
     if not settings.runpod_serverless_endpoint or not settings.runpod_api_key:
         return None
     endpoint = settings.runpod_serverless_endpoint
     headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
-    neg = "deformed, bad anatomy, extra limbs, extra fingers, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, portrait, face closeup, upper body, half body, torso, headshot, from waist up, waist up, cowboy shot, medium shot, legs cut off, body part closeup"
-
-    workflow = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "JuggernautXL_V9.safetensors"}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
-        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
-        "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
-        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
-        "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
-        "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
-        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["10", 0]}},
-    }
+    neg = "deformed, bad anatomy, extra limbs, extra fingers, missing fingers, fused fingers, deformed hands, bad hands, deformed feet, bad feet, missing feet, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, portrait, face closeup, upper body, half body, torso, headshot, from waist up, waist up, cowboy shot, medium shot, legs cut off, body part closeup"
 
     await ensure_reference_image()
 
@@ -313,34 +305,59 @@ async def generate_comfyui_serverless(
         with open(REFERENCE_PATH, "rb") as f:
             images_input = [{"name": "aura_reference.jpg", "image": base64.b64encode(f.read()).decode()}]
 
-    payload = {"input": {"workflow": workflow, "images": images_input}}
+    def build_workflow(ckpt_name: str) -> dict:
+        return {
+            "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
+            "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+            "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+            "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
+            "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+            "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
+            "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
+            "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["10", 0]}},
+        }
 
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
-            r.raise_for_status()
-            job_id = r.json().get("id")
-        if not job_id:
+    async def run_once(ckpt_name: str) -> bytes | None:
+        payload = {"input": {"workflow": build_workflow(ckpt_name), "images": images_input}}
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
+                r.raise_for_status()
+                job_id = r.json().get("id")
+            if not job_id:
+                return None
+            async with httpx.AsyncClient(timeout=60) as client:
+                for _ in range(150):  # up to ~25 min
+                    await asyncio.sleep(10)
+                    s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
+                    s.raise_for_status()
+                    d = s.json()
+                    status = d.get("status")
+                    if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
+                        if status != "COMPLETED":
+                            logger.error("serverless generation failed: %s", str(d)[:500])
+                            return None
+                        images = (d.get("output") or {}).get("images") or []
+                        if not images:
+                            logger.error("serverless returned no images: %s", str(d)[:300])
+                            return None
+                        return base64.b64decode(images[0].get("data", ""))
+        except Exception:
+            logger.exception("serverless generation failed with checkpoint %s", ckpt_name)
             return None
-        async with httpx.AsyncClient(timeout=60) as client:
-            for _ in range(150):  # up to ~25 min
-                await asyncio.sleep(10)
-                s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
-                s.raise_for_status()
-                d = s.json()
-                status = d.get("status")
-                if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
-                    if status != "COMPLETED":
-                        logger.error("serverless generation failed: %s", str(d)[:500])
-                        return None
-                    images = (d.get("output") or {}).get("images") or []
-                    if not images:
-                        logger.error("serverless returned no images: %s", str(d)[:300])
-                        return None
-                    return base64.b64decode(images[0].get("data", ""))
-    except Exception:
-        logger.exception("serverless generation failed")
         return None
+
+    checkpoints = [settings.nsfw_checkpoint]
+    if settings.nsfw_checkpoint_fallback and settings.nsfw_checkpoint_fallback != settings.nsfw_checkpoint:
+        checkpoints.append(settings.nsfw_checkpoint_fallback)
+
+    for ckpt in checkpoints:
+        result = await run_once(ckpt)
+        if result:
+            return result
+        logger.warning("NSFW generation failed with checkpoint %s", ckpt)
+
     return None
 
 
