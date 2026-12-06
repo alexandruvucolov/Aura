@@ -27,20 +27,25 @@ PAYLOAD_NSFW_PACK = "nsfw_5"
 PAYLOAD_NSFW_ONE = "nsfw_1"
 
 
-def _menu_keyboard(age_verified: bool) -> InlineKeyboardMarkup:
+def _menu_keyboard(age_verified: bool, is_super: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if not age_verified:
         rows.append([InlineKeyboardButton(text="Sunt major (18+) ✅", callback_data="confirm_18")])
     rows.append([InlineKeyboardButton(text="Premium — 300⭐ / 30 zile", callback_data="buy_premium")])
     rows.append([InlineKeyboardButton(text="Super Premium — 900⭐ / 30 zile", callback_data="buy_super")])
-    rows.append([InlineKeyboardButton(text="Pack 5 poze — 400⭐", callback_data="buy_nsfw5")])
-    rows.append([InlineKeyboardButton(text="1 poză — 80⭐", callback_data="buy_nsfw1")])
+    # Extra NSFW packs only make sense for Super users — NSFW is Super-only, so
+    # showing these to free/premium users lets them pay for credits they can't use.
+    if is_super and age_verified:
+        rows.append([InlineKeyboardButton(text="Pack 5 poze — 400⭐", callback_data="buy_nsfw5")])
+        rows.append([InlineKeyboardButton(text="1 poză — 80⭐", callback_data="buy_nsfw1")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(Command("premium"))
 async def on_premium(message: Message, container: Container) -> None:
-    age_verified = await container.billing.is_age_verified(message.from_user.id)
+    user_id = message.from_user.id
+    age_verified = await container.billing.is_age_verified(user_id)
+    is_super = await container.billing.is_super(user_id)
     text = (
         "hei, vrei mai mult de la mine? 😏\n\n"
         "• <b>Premium</b> — voce + selfie-uri (limita zilnică generoasă)\n"
@@ -48,21 +53,26 @@ async def on_premium(message: Message, container: Container) -> None:
         "• poze speciale în plus — cumpără un pack când rămâi fără\n\n"
         "alege:"
     )
-    await message.answer(text, reply_markup=_menu_keyboard(age_verified))
+    await message.answer(text, reply_markup=_menu_keyboard(age_verified, is_super))
 
 
 @router.callback_query(F.data == "open_premium")
 async def on_open_premium(callback: CallbackQuery, container: Container) -> None:
     await callback.answer()
-    age_verified = await container.billing.is_age_verified(callback.from_user.id)
-    await callback.message.answer("alege ce ți se potrivește:", reply_markup=_menu_keyboard(age_verified))
+    user_id = callback.from_user.id
+    age_verified = await container.billing.is_age_verified(user_id)
+    is_super = await container.billing.is_super(user_id)
+    await callback.message.answer(
+        "alege ce ți se potrivește:", reply_markup=_menu_keyboard(age_verified, is_super)
+    )
 
 
 @router.callback_query(F.data == "confirm_18")
 async def on_confirm_18(callback: CallbackQuery, container: Container) -> None:
     await container.billing.mark_age_verified(callback.from_user.id)
     await callback.answer("gata, mulțumesc 😏")
-    await callback.message.edit_reply_markup(reply_markup=_menu_keyboard(True))
+    is_super = await container.billing.is_super(callback.from_user.id)
+    await callback.message.edit_reply_markup(reply_markup=_menu_keyboard(True, is_super))
 
 
 @router.callback_query(F.data == "buy_premium")
@@ -85,6 +95,9 @@ async def on_buy_super(callback: CallbackQuery, container: Container) -> None:
 
 @router.callback_query(F.data == "buy_nsfw5")
 async def on_buy_nsfw5(callback: CallbackQuery, container: Container) -> None:
+    if not await container.billing.is_super(callback.from_user.id):
+        await callback.answer("pozele speciale sunt doar pentru Super Premium 🔥", show_alert=True)
+        return
     await _send_invoice(
         callback, container, PAYLOAD_NSFW_PACK,
         "Pack 5 poze speciale", "5 poze speciale în plus",
@@ -94,6 +107,9 @@ async def on_buy_nsfw5(callback: CallbackQuery, container: Container) -> None:
 
 @router.callback_query(F.data == "buy_nsfw1")
 async def on_buy_nsfw1(callback: CallbackQuery, container: Container) -> None:
+    if not await container.billing.is_super(callback.from_user.id):
+        await callback.answer("pozele speciale sunt doar pentru Super Premium 🔥", show_alert=True)
+        return
     await _send_invoice(
         callback, container, PAYLOAD_NSFW_ONE,
         "1 poză specială", "1 poză specială în plus",
