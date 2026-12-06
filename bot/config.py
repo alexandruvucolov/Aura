@@ -73,7 +73,8 @@ class Settings(BaseSettings):
     nsfw_pack_size: int = 5
     nsfw_extra_stars: int = 80  # 1 extra NSFW image
     sfw_free_daily_limit: int = 1  # free-trial SFW selfies per day
-    premium_sfw_daily_limit: int = 10  # SFW selfies/day for Premium+
+    premium_sfw_daily_limit: int = 3  # SFW selfies/day for Premium
+    super_sfw_daily_limit: int = 5  # SFW selfies/day for Super Premium
     super_nsfw_daily_limit: int = 5  # NSFW images/day for Super Premium
     subscription_days: int = 30
 

@@ -110,11 +110,12 @@ class BillingService:
             return AccessResult(False, PAYWALL_VOICE)
 
         if kind == "sfw":
-            limit = (
-                self.settings.premium_sfw_daily_limit
-                if await self.is_premium(user_id)
-                else self.settings.sfw_free_daily_limit
-            )
+            if await self.is_super(user_id):
+                limit = self.settings.super_sfw_daily_limit
+            elif await self.is_premium(user_id):
+                limit = self.settings.premium_sfw_daily_limit
+            else:
+                limit = self.settings.sfw_free_daily_limit
             if await self._used(user_id, "sfw_selfie") < limit:
                 return AccessResult(True)
             return AccessResult(False, PAYWALL_SFW)

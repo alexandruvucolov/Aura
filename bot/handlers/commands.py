@@ -79,8 +79,12 @@ async def on_status(message: Message, container: Container) -> None:
             except (ValueError, TypeError):
                 pass
 
-    premium = tier in ("premium", "super") or owner
-    sfw_limit = settings.premium_sfw_daily_limit if premium else settings.sfw_free_daily_limit
+    if tier == "super" or owner:
+        sfw_limit = settings.super_sfw_daily_limit
+    elif tier == "premium":
+        sfw_limit = settings.premium_sfw_daily_limit
+    else:
+        sfw_limit = settings.sfw_free_daily_limit
     lines.append(f"• selfie-uri azi: {sfw_used}/{sfw_limit}")
 
     if tier == "super" or owner:
