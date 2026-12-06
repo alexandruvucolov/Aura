@@ -27,9 +27,12 @@ REFERENCE_PATH = "/tmp/aura_reference.jpg"
 
 
 async def ensure_reference_image() -> None:
-    """Download the reference face to REFERENCE_PATH if it's missing locally."""
-    if os.path.exists(REFERENCE_PATH):
-        return
+    """Download the fixed reference face (Aura's face) to REFERENCE_PATH.
+
+    Always overwrites from REFERENCE_IMAGE_URL so a stale local file (e.g. an old
+    user upload) can never leak into a face swap — the face is always the one
+    configured in the environment.
+    """
     url = get_settings().reference_image_url
     if not url:
         logger.warning("No REFERENCE_IMAGE_URL configured; face swap will be skipped")

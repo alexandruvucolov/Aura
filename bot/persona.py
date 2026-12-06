@@ -98,6 +98,17 @@ VOICE_REPLIES = [
     "mhm... stii la ce ma gandeam?|||ca tare mi-ar placea sa fim acum amandoi pe canapea",
 ]
 
+# Short in-character reactions to an uploaded photo. Aura has a fixed face
+# (REFERENCE_IMAGE_URL), so user uploads never change the reference — she just
+# reacts to the picture like a person would.
+PHOTO_ACK_REPLIES = [
+    "mhm, frumos 😊",
+    "ce dragut 😊",
+    "hmm, interesant 😏",
+    "uite ce-mi trimiti 😊",
+    "imi place ce vad 😉",
+]
+
 
 def _compute_age(now: datetime, birthdate: str) -> int:
     birth = datetime.strptime(birthdate, "%Y-%m-%d")
