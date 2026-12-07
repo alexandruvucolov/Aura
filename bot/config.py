@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     runpod_serverless_endpoint: str | None = None
     nsfw_checkpoint: str = "RealVisXL_V5.0_fp16.safetensors"  # primary NSFW SDXL model
     nsfw_checkpoint_fallback: str = "JuggernautXL_V9.safetensors"  # used if the primary fails
+    pose_reference_dir: str = "pose_refs"  # dir with full-body pose photos for ControlNet OpenPose
 
     # Billing / monetization (Telegram Stars)
     owner_id: int | None = None  # full access for testing

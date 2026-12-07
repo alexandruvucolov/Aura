@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import glob
 import logging
 import os
 import random
@@ -278,6 +279,21 @@ async def generate_comfyui_faceid(
     return None
 
 
+def _random_pose_image(settings) -> bytes | None:
+    """Return a random full-body pose reference photo (used with ControlNet
+    OpenPose), or ``None`` if no pose images are configured/available."""
+    if not settings.pose_reference_dir or not os.path.isdir(settings.pose_reference_dir):
+        return None
+    files = sorted(
+        p for p in glob.glob(os.path.join(settings.pose_reference_dir, "*"))
+        if p.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+    )
+    if not files:
+        return None
+    with open(random.choice(files), "rb") as f:
+        return f.read()
+
+
 async def generate_comfyui_serverless(
     prompt: str,
     *,
@@ -300,23 +316,35 @@ async def generate_comfyui_serverless(
 
     await ensure_reference_image()
 
+    pose_bytes = _random_pose_image(settings)
+
     images_input = []
     if os.path.exists(REFERENCE_PATH):
         with open(REFERENCE_PATH, "rb") as f:
             images_input = [{"name": "aura_reference.jpg", "image": base64.b64encode(f.read()).decode()}]
+    if pose_bytes:
+        images_input.append({"name": "pose_ref.png", "image": base64.b64encode(pose_bytes).decode()})
 
     def build_workflow(ckpt_name: str) -> dict:
-        return {
+        wf: dict = {
             "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
             "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
             "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
             "5": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
-            "3": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}},
             "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
             "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
             "10": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["8", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
             "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura", "images": ["10", 0]}},
         }
+        positive = ["6", 0]
+        if pose_bytes:
+            wf["11"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "OpenPoseXL2.safetensors"}}
+            wf["12"] = {"class_type": "LoadImage", "inputs": {"image": "pose_ref.png"}}
+            wf["13"] = {"class_type": "OpenposePreprocessor", "inputs": {"image": ["12", 0], "detect_hand": "enable", "detect_body": "enable", "detect_face": "enable", "resolution": 512}}
+            wf["14"] = {"class_type": "ControlNetApply", "inputs": {"conditioning": ["6", 0], "control_net": ["11", 0], "image": ["13", 0], "strength": 0.85}}
+            positive = ["14", 0]
+        wf["3"] = {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": positive, "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}}
+        return wf
 
     async def run_once(ckpt_name: str) -> bytes | None:
         payload = {"input": {"workflow": build_workflow(ckpt_name), "images": images_input}}
