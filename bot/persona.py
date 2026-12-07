@@ -30,17 +30,17 @@ SELFIE_APPEARANCE_BASE = (
 SELFIE_APPEARANCE = SELFIE_APPEARANCE_BASE + ", wearing casual cozy clothes"
 
 # Rotating scenes/poses for uncensored pictures (kept in English for the model).
-# Poses are kept simple with natural, relaxed hands — complex poses ("on all
-# fours", "hands behind head") are where SDXL mangles fingers the most.
+# Natural, relaxed hand positions (complex poses like "on all fours" are where
+# SDXL mangles fingers most), while keeping the bedroom context that signals nudity.
 NSFW_SCENES = [
-    "lying on her back on a bed, arms relaxed at her sides, looking at the camera",
-    "sitting on the edge of a bed, hands resting on her thighs, looking at the camera",
-    "standing facing the camera, arms relaxed at her sides",
-    "standing by a window, one hand on her hip, looking at the camera",
-    "reclining on a sofa, hands resting on her stomach, looking at the camera",
-    "sitting in an armchair, hands resting on the armrests, looking at the camera",
+    "lying on her back on a bed in a cozy bedroom, arms relaxed at her sides, looking at the camera",
+    "sitting on the edge of a bed in a dimly lit bedroom, hands resting on her thighs, looking at the camera",
+    "standing by a large window in a sunlit bedroom, one hand on her hip, looking at the camera",
+    "reclining on a sofa in a warm living room, hands resting on her stomach, looking at the camera",
+    "sitting in a plush armchair in a dim cozy room, hands resting on the armrests, looking at the camera",
     "lying on her side on a bed, one hand supporting her head, looking at the camera",
-    "sitting cross-legged on a bed, hands resting on her knees, looking at the camera",
+    "sitting cross-legged on a bed in a cozy bedroom, hands resting on her knees, looking at the camera",
+    "leaning back against a bedroom wall, arms relaxed at her sides, looking at the camera",
 ]
 
 # Canned flirty teasers used for NSFW picture requests (reliable Romanian, never censored).

@@ -281,8 +281,8 @@ async def generate_comfyui_faceid(
 async def generate_comfyui_serverless(
     prompt: str,
     *,
-    width: int = 832,
-    height: int = 1216,
+    width: int = 768,
+    height: int = 1344,
     steps: int = 35,
     cfg: float = 5.0,
 ) -> bytes | None:
