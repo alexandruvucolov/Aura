@@ -86,6 +86,17 @@ def test_image_ext() -> None:
     assert images._ext(b"\x89PNG\r\n\x1a\nxxxx") == ".png"
 
 
+def test_selfie_consistency() -> None:
+    from bot.persona import build_selfie_prompt
+
+    sfw = build_selfie_prompt("hei", nsfw=False)
+    nsfw = build_selfie_prompt("goala", nsfw=True)
+    for prompt in (sfw, nsfw):
+        assert "slim toned figure" in prompt  # consistent body type
+        assert "gold necklace" in prompt  # consistent accessory
+    assert "wearing" in sfw  # SFW has a fixed wardrobe
+
+
 async def test_new_features() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(os.path.join(tmp, "test.db"))
@@ -150,6 +161,7 @@ def main() -> None:
     test_split_bubbles()
     test_persona()
     test_image_ext()
+    test_selfie_consistency()
     asyncio.run(test_database_and_memory())
     asyncio.run(test_new_features())
     asyncio.run(test_billing_trial())

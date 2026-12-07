@@ -22,12 +22,21 @@ PERSONA_BIO = (
 
 DELIMITER = "|||"
 
-# Fixed appearance used to keep selfies visually consistent (FAL Flux).
+# Fixed, full-body appearance used to keep every generated image visually
+# consistent. The face is additionally locked via ReActor, but the body, hair,
+# skin and wardrobe below must match across images so Aura always looks the same.
 SELFIE_APPEARANCE_BASE = (
-    "a Romanian woman in her early thirties with long wavy dyed blonde hair, warm brown eyes, "
-    "light olive skin, a small silver nose stud and soft natural makeup"
+    "a Romanian woman in her early thirties, about 1.68m tall with a slim toned figure and "
+    "soft natural curves, light olive skin, long wavy blonde hair down to her mid-back, "
+    "warm brown eyes, a small silver nose stud, soft natural makeup, and a delicate gold necklace"
 )
-SELFIE_APPEARANCE = SELFIE_APPEARANCE_BASE + ", wearing casual cozy clothes"
+
+# A small fixed wardrobe (rotated) so SFW selfies stay consistent yet varied.
+SELFIE_OUTFITS = [
+    "a cream knit sweater and dark skinny jeans",
+    "a fitted burgundy midi dress",
+    "an oversized white shirt and black leggings",
+]
 
 # Rotating scenes/poses for uncensored pictures (kept in English for the model).
 # Natural, relaxed hand positions (complex poses like "on all fours" are where
@@ -226,10 +235,11 @@ def build_selfie_prompt(context: str, nsfw: bool = False) -> str:
             f"detailed hands, detailed feet, soft warm lighting, photorealistic, sharp focus"
         )
     else:
+        outfit = random.choice(SELFIE_OUTFITS)
         prompt = (
-            f"Selfie photo of {SELFIE_APPEARANCE}, taken from a slightly high angle, "
-            f"soft warm indoor lighting, photorealistic, looking at the camera with a "
-            f"playful smile"
+            f"Selfie photo of {SELFIE_APPEARANCE_BASE} wearing {outfit}, "
+            f"taken from a slightly high angle, soft warm indoor lighting, "
+            f"photorealistic, looking at the camera with a playful smile"
         )
     if nsfw and settings.selfie_nsfw_prompt.strip():
         prompt += ", " + settings.selfie_nsfw_prompt.strip().strip(",")
