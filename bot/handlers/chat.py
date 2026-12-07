@@ -142,6 +142,33 @@ async def _regenerate(callback: CallbackQuery, container: Container, *, same_pro
     await _save_and_send(container, user_id, image, kind, prompt, row["context"])
 
 
+# Users currently generating an image — debounces repeated button taps so each
+# tap doesn't queue another (paid) RunPod job.
+_generating: set[int] = set()
+
+
+async def _generate_guarded(
+    callback: CallbackQuery,
+    container: Container,
+    coro,
+    start_text: str | None = None,
+) -> None:
+    """Run an image generation, ignoring taps while one is already in flight."""
+    user_id = callback.from_user.id
+    if user_id in _generating:
+        await callback.answer("deja generez, așteaptă puțin 😅", show_alert=True)
+        return
+    _generating.add(user_id)
+    if start_text:
+        await callback.answer(start_text)
+    else:
+        await callback.answer()
+    try:
+        await coro
+    finally:
+        _generating.discard(user_id)
+
+
 class Debouncer:
     """Buffer rapid-fire messages per user and respond once they pause."""
 
@@ -368,25 +395,30 @@ async def on_voice(message: Message, container: Container) -> None:
 
 @router.callback_query(F.data.startswith("undress:"))
 async def on_undress_callback(callback: CallbackQuery, container: Container) -> None:
-    await callback.answer()
     user_id = callback.from_user.id
     key = callback.data.split(":", 1)[1]
     path = images.image_path(container.settings, f"{user_id}/uploads/{key}.jpg")
     if not os.path.exists(path):
-        await callback.message.answer("poza a expirat, trimite-o din nou 😅")
+        await callback.answer("poza a expirat, trimite-o din nou 😅", show_alert=True)
         return
     with open(path, "rb") as f:
         data = f.read()
-    await _handle_undress(container, user_id, data)
+    await _generate_guarded(
+        callback, container, _handle_undress(container, user_id, data), start_text="generez poza... 🔞"
+    )
 
 
 @router.callback_query(F.data.startswith("regen:"))
 async def on_regen_callback(callback: CallbackQuery, container: Container) -> None:
-    await callback.answer("generez din nou...")
-    await _regenerate(callback, container, same_prompt=True)
+    await _generate_guarded(
+        callback, container, _regenerate(callback, container, same_prompt=True),
+        start_text="generez din nou...",
+    )
 
 
 @router.callback_query(F.data.startswith("pose:"))
 async def on_pose_callback(callback: CallbackQuery, container: Container) -> None:
-    await callback.answer("generez altă poză...")
-    await _regenerate(callback, container, same_prompt=False)
+    await _generate_guarded(
+        callback, container, _regenerate(callback, container, same_prompt=False),
+        start_text="generez altă poză...",
+    )
