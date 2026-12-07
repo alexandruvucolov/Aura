@@ -296,7 +296,7 @@ async def generate_comfyui_serverless(
         return None
     endpoint = settings.runpod_serverless_endpoint
     headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
-    neg = "deformed, bad anatomy, extra limbs, extra fingers, missing fingers, fused fingers, deformed hands, bad hands, deformed feet, bad feet, missing feet, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, portrait, face closeup, upper body, half body, torso, headshot, from waist up, waist up, cowboy shot, medium shot, legs cut off, body part closeup"
+    neg = "bad-hands-5, deformed, bad anatomy, extra limbs, extra fingers, missing fingers, fused fingers, deformed hands, bad hands, deformed feet, bad feet, missing feet, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, portrait, face closeup, upper body, half body, torso, headshot, from waist up, waist up, cowboy shot, medium shot, legs cut off, body part closeup"
 
     await ensure_reference_image()
 
