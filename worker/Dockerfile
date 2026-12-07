@@ -22,7 +22,7 @@ RUN comfy-node-install https://github.com/Fannovel16/comfyui_controlnet_aux.git
 
 # Mirror ReActor's runtime deps into /opt/venv (the venv ComfyUI actually
 # launches with). comfy-node-install puts them in /comfyui/.venv instead.
-RUN python -m pip install --no-cache-dir onnxruntime-gpu onnx albumentations segment_anything ultralytics colour-science opencv-python-headless
+RUN python -m pip install --no-cache-dir onnxruntime-gpu onnx albumentations segment_anything ultralytics colour-science opencv-python-headless scipy einops scikit-image
 
 # Replace ReActor's NSFW filter with a stub (also removes the transformers import)
 COPY patch_reactor.py /tmp/patch_reactor.py
