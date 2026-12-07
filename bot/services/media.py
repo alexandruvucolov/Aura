@@ -340,8 +340,8 @@ async def generate_comfyui_serverless(
         if pose_bytes:
             wf["11"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "OpenPoseXL2.safetensors"}}
             wf["12"] = {"class_type": "LoadImage", "inputs": {"image": "pose_ref.png"}}
-            wf["13"] = {"class_type": "OpenposePreprocessor", "inputs": {"image": ["12", 0], "detect_hand": "enable", "detect_body": "enable", "detect_face": "enable", "resolution": 512}}
-            wf["14"] = {"class_type": "ControlNetApply", "inputs": {"conditioning": ["6", 0], "control_net": ["11", 0], "image": ["13", 0], "strength": 0.85}}
+            wf["13"] = {"class_type": "OpenposePreprocessor", "inputs": {"image": ["12", 0], "detect_hand": "enable", "detect_body": "enable", "detect_face": "enable", "resolution": 768}}
+            wf["14"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["6", 0], "negative": ["7", 0], "control_net": ["11", 0], "image": ["13", 0], "strength": 0.55, "start_percent": 0.0, "end_percent": 0.7}}
             positive = ["14", 0]
         wf["3"] = {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": positive, "negative": ["7", 0], "latent_image": ["5", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": cfg, "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}}
         return wf
