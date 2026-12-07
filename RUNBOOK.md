@@ -51,3 +51,19 @@ cd /Users/alexandruvucolov/Documents/App/Projects/Aura
 .venv/bin/python /tmp/flux_nsfw_test.py   # saves /tmp/flux_nsfw_result.png
 ```
 
+## Feature flags (Phase 7)
+- **Undress / img2img** — send a photo with a caption containing the trigger
+  (`UNDRESS_TRIGGER`, default `dezbraca`/`undress`) or tap "🔞 Dezbracă-mă" on a photo.
+- **Voice input (STT)** — voice notes are transcribed via OpenRouter Whisper
+  (`STT_MODEL`); `STT_ENABLED=true` toggles it. Needs `ffmpeg` (already installed).
+- **Gallery + regenerate** — generated images are saved under `media/` (gitignored)
+  and listed via `/gallery`; every image has "🔄 Regenerare" / "🎭 Altă poză" buttons.
+- **Referrals** — `/referral` shows the invite link (`t.me/<bot>?start=ref_<id>`);
+  reward via `REFERRAL_REWARD_CREDITS` / `REFERRAL_REWARD_DAYS`.
+- **Free trial** — `FREE_TRIAL_NSFW_COUNT` free NSFW images for new age-verified
+  users, then the hard Super paywall. NSFW credits work for any age-verified user.
+- **Uncensored roleplay** — set `UNCENSORED_MODEL` to an abliterated model; it's
+  used for chat whenever `ALLOW_UNFILTERED=true`.
+- **Mini App** — `miniapp/index.html` needs HTTPS hosting (any static host, or
+  nginx on this VM). Set `MINIAPP_URL` to enable the "Deschide Aura 💎" button.
+
