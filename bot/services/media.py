@@ -484,15 +484,85 @@ async def generate_gpt_image(
         return None
 
 
+async def generate_flux_serverless(
+    prompt: str,
+    *,
+    width: int = 768,
+    height: int = 1344,
+    steps: int = 25,
+) -> bytes | None:
+    """Generate NSFW via RunPod serverless using FLUX.1-dev + NSFW LoRA + ReActor."""
+    settings = get_settings()
+    if not settings.runpod_serverless_endpoint or not settings.runpod_api_key:
+        return None
+    endpoint = settings.runpod_serverless_endpoint
+    headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
+
+    await ensure_reference_image()
+
+    images_input = []
+    if os.path.exists(REFERENCE_PATH):
+        with open(REFERENCE_PATH, "rb") as f:
+            images_input = [{"name": "aura_reference.jpg", "image": base64.b64encode(f.read()).decode()}]
+
+    workflow = {
+        "4": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux1-dev-fp8.safetensors", "weight_dtype": "default"}},
+        "5": {"class_type": "DualCLIPLoader", "inputs": {"clip_name1": "clip_l.safetensors", "clip_name2": "t5xxl_fp8_e4m3fn.safetensors", "type": "flux"}},
+        "6": {"class_type": "VAELoader", "inputs": {"vae_name": "flux-vae-bf16.safetensors"}},
+        "7": {"class_type": "LoraLoader", "inputs": {"lora_name": "nsfw_master_flux.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["5", 0]}},
+        "8": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["7", 1]}},
+        "9": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["7", 1]}},
+        "10": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "11": {"class_type": "KSampler", "inputs": {"model": ["7", 0], "positive": ["8", 0], "negative": ["9", 0], "latent_image": ["10", 0], "seed": random.randint(0, 2147483647), "steps": steps, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+        "12": {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["6", 0]}},
+        "1": {"class_type": "LoadImage", "inputs": {"image": "aura_reference.jpg"}},
+        "13": {"class_type": "ReActorFaceSwap", "inputs": {"enabled": True, "input_image": ["12", 0], "source_image": ["1", 0], "swap_model": "inswapper_128.onnx", "facedetection": "retinaface_resnet50", "face_restore_model": "none", "face_restore_visibility": 1.0, "codeformer_weight": 0.5, "detect_gender_input": "no", "detect_gender_source": "no", "input_faces_index": "0", "source_faces_index": "0", "console_log_level": 1}},
+        "2": {"class_type": "SaveImage", "inputs": {"filename_prefix": "aura_flux", "images": ["13", 0]}},
+    }
+
+    payload = {"input": {"workflow": workflow, "images": images_input}}
+
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
+            r.raise_for_status()
+            job_id = r.json().get("id")
+        if not job_id:
+            return None
+        async with httpx.AsyncClient(timeout=60) as client:
+            for _ in range(180):  # up to ~30 min
+                await asyncio.sleep(10)
+                s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
+                s.raise_for_status()
+                d = s.json()
+                status = d.get("status")
+                if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
+                    if status != "COMPLETED":
+                        logger.error("flux generation failed: %s", str(d)[:500])
+                        return None
+                    images = (d.get("output") or {}).get("images") or []
+                    if not images:
+                        logger.error("flux returned no images: %s", str(d)[:300])
+                        return None
+                    return base64.b64decode(images[0].get("data", ""))
+    except Exception:
+        logger.exception("flux generation failed")
+        return None
+    return None
+
+
 async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:
-    """Generate a selfie: SFW via GPT Image (reference face), NSFW via ComfyUI FaceID."""
+    """Generate a selfie: SFW via GPT Image, NSFW via Flux (fallback to SDXL)."""
     settings = get_settings()
     if use_nsfw_lora:
         if settings.runpod_serverless_endpoint:
+            result = await generate_flux_serverless(prompt)
+            if result:
+                return result
+            logger.warning("Flux NSFW failed; falling back to SDXL")
             result = await generate_comfyui_serverless(prompt)
             if result:
                 return result
-            logger.warning("serverless NSFW failed; falling back to pod (if configured)")
         if settings.runpod_comfyui_url:
             # Try ReActor face swap first (correct face + full body); fall back to no-face.
             swapped = await generate_comfyui_reactor(prompt)
