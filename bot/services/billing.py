@@ -123,13 +123,17 @@ class BillingService:
         if kind == "nsfw":
             if not await self.is_age_verified(user_id):
                 return AccessResult(False, PAYWALL_AGE)
-            if not await self.is_super(user_id):
-                return AccessResult(False, PAYWALL_SUPER)
-            if await self._used(user_id, "nsfw_image") < self.settings.super_nsfw_daily_limit:
-                return AccessResult(True)
+            # NSFW credits work for any age-verified user (bought or referral reward).
             if await self.credits(user_id) > 0:
                 return AccessResult(True, use_credit=True)
-            return AccessResult(False, PAYWALL_NSFW_EXTRA)
+            if await self.is_super(user_id):
+                if await self._used(user_id, "nsfw_image") < self.settings.super_nsfw_daily_limit:
+                    return AccessResult(True)
+                return AccessResult(False, PAYWALL_NSFW_EXTRA)
+            # Free trial: a few free NSFW images for new users, then hard paywall.
+            if await self.db.get_trial_nsfw_used(user_id) < self.settings.free_trial_nsfw_count:
+                return AccessResult(True)
+            return AccessResult(False, PAYWALL_SUPER)
 
         return AccessResult(True)
 
@@ -139,5 +143,9 @@ class BillingService:
             return
         key = "nsfw_image" if kind == "nsfw" else "sfw_selfie"
         await self.db.increment_usage(user_id, key, self._today())
-        if kind == "nsfw" and result.use_credit:
-            await self.db.consume_nsfw_credit(user_id)
+        if kind == "nsfw":
+            if result.use_credit:
+                await self.db.consume_nsfw_credit(user_id)
+            elif not await self.is_super(user_id):
+                # free-trial consumption
+                await self.db.increment_trial_nsfw(user_id)

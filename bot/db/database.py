@@ -42,6 +42,24 @@ CREATE TABLE IF NOT EXISTS facts (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_facts_user_id ON facts (user_id);
+
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    prompt TEXT,
+    context TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_images_user_id ON images (user_id);
+
+CREATE TABLE IF NOT EXISTS referrals (
+    referrer_id INTEGER NOT NULL,
+    referred_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (referred_id)
+);
 """
 
 
@@ -79,6 +97,7 @@ class Database:
             ("premium_until", "TEXT"),
             ("nsfw_credits", "INTEGER NOT NULL DEFAULT 0"),
             ("age_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("trial_nsfw_used", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in cols:
                 await self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
@@ -255,5 +274,97 @@ class Database:
             "INSERT INTO usage (user_id, kind, day, count) VALUES (?, ?, ?, 1) "
             "ON CONFLICT(user_id, kind, day) DO UPDATE SET count = count + 1",
             (user_id, kind, day),
+        )
+        await self.conn.commit()
+
+    # ── generated images ───────────────────────────────────────────────
+    async def add_image(
+        self,
+        user_id: int,
+        file_path: str,
+        kind: str,
+        prompt: str | None = None,
+        context: str | None = None,
+        created_at: str | None = None,
+    ) -> int:
+        cursor = await self.conn.execute(
+            "INSERT INTO images (user_id, file_path, kind, prompt, context, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, file_path, kind, prompt, context, created_at or utc_now_iso()),
+        )
+        await self.conn.commit()
+        return int(cursor.lastrowid)
+
+    async def get_images(self, user_id: int, limit: int = 20) -> list[dict]:
+        cursor = await self.conn.execute(
+            "SELECT id, user_id, file_path, kind, prompt, context, created_at "
+            "FROM images WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+        return [dict(row) for row in rows]
+
+    async def get_image(self, image_id: int) -> dict | None:
+        cursor = await self.conn.execute(
+            "SELECT id, user_id, file_path, kind, prompt, context, created_at "
+            "FROM images WHERE id = ?",
+            (image_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return dict(row) if row else None
+
+    async def count_images(self, user_id: int) -> int:
+        cursor = await self.conn.execute(
+            "SELECT COUNT(*) AS n FROM images WHERE user_id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return int(row["n"]) if row else 0
+
+    # ── referrals ──────────────────────────────────────────────────────
+    async def add_referral(self, referrer_id: int, referred_id: int) -> bool:
+        """Record a referral. Returns False if this user was already referred."""
+        try:
+            await self.conn.execute(
+                "INSERT INTO referrals (referrer_id, referred_id, created_at) VALUES (?, ?, ?)",
+                (referrer_id, referred_id, utc_now_iso()),
+            )
+            await self.conn.commit()
+            return True
+        except Exception:
+            return False  # duplicate (already referred) or DB error
+
+    async def get_referral_count(self, referrer_id: int) -> int:
+        cursor = await self.conn.execute(
+            "SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ?", (referrer_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return int(row["n"]) if row else 0
+
+    async def get_referrer(self, referred_id: int) -> int | None:
+        cursor = await self.conn.execute(
+            "SELECT referrer_id FROM referrals WHERE referred_id = ?", (referred_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return int(row["referrer_id"]) if row else None
+
+    # ── free trial (NSFW) ──────────────────────────────────────────────
+    async def get_trial_nsfw_used(self, user_id: int) -> int:
+        cursor = await self.conn.execute(
+            "SELECT trial_nsfw_used FROM users WHERE user_id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return int(row["trial_nsfw_used"]) if row else 0
+
+    async def increment_trial_nsfw(self, user_id: int) -> None:
+        await self.conn.execute(
+            "INSERT INTO users (user_id, trial_nsfw_used) VALUES (?, 1) "
+            "ON CONFLICT(user_id) DO UPDATE SET trial_nsfw_used = trial_nsfw_used + 1",
+            (user_id,),
         )
         await self.conn.commit()

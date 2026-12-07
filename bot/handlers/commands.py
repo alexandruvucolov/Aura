@@ -1,29 +1,60 @@
-"""Command handlers: /start, /reset, /memory, /status."""
+"""Command handlers: /start, /reset, /memory, /status, /gallery, /referral."""
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import FSInputFile, Message
 
 from bot.container import Container
 from bot.persona import PERSONA_NAME
+from bot.services import images
+
+logger = logging.getLogger(__name__)
 
 router = Router(name="commands")
 
 
+async def _handle_referral(message: Message, container: Container, user_id: int) -> None:
+    """Record a referral from a /start ref_<id> deep link and reward the referrer."""
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].startswith("ref_"):
+        return
+    try:
+        referrer_id = int(parts[1][4:])
+    except ValueError:
+        return
+    if referrer_id == user_id or not await container.db.add_referral(referrer_id, user_id):
+        return
+    settings = container.settings
+    if settings.referral_reward_days:
+        await container.billing.grant(referrer_id, "premium", settings.referral_reward_days)
+    if settings.referral_reward_credits:
+        await container.billing.add_credits(referrer_id, settings.referral_reward_credits)
+    try:
+        await container.bot.send_message(referrer_id, "cineva s-a înscris cu linkul tău 🎉 mulțumesc!")
+    except Exception:
+        logger.exception("Failed to notify referrer %s", referrer_id)
+
+
 @router.message(CommandStart())
 async def on_start(message: Message, container: Container) -> None:
-    await container.db.ensure_user(message.from_user.id)
+    user_id = message.from_user.id
+    await container.db.ensure_user(user_id)
+    await _handle_referral(message, container, user_id)
     text = (
         f"hei, sunt {PERSONA_NAME} ✨\n"
         "în sfârșit ai venit. scrie-mi ca unui prieten.\n\n"
         "câteva lucruri pe care le pot face:\n"
         "/premium — vezi abonamentele și pozele 💎\n"
         "/status — vezi abonamentul și pozele rămase\n"
+        "/gallery — pozele tale salvate\n"
+        "/referral — invită prieteni și primești recompense\n"
         "/reset — șterg istoricul recent\n"
         "/memory — vezi ce îmi amintesc despre tine"
     )
@@ -93,4 +124,53 @@ async def on_status(message: Message, container: Container) -> None:
     else:
         lines.append("• poze speciale: doar Super Premium 🔥")
 
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("gallery"))
+async def on_gallery(message: Message, container: Container) -> None:
+    """Send the user's most recent saved images."""
+    user_id = message.from_user.id
+    rows = await container.db.get_images(user_id, limit=10)
+    if not rows:
+        await message.answer("încă nu ai poze salvate. cere-mi un selfie 😊")
+        return
+    sent = 0
+    for row in rows:
+        path = images.image_path(container.settings, row["file_path"])
+        if not os.path.exists(path):
+            continue
+        try:
+            await message.answer_photo(FSInputFile(path))
+            sent += 1
+        except Exception:
+            logger.exception("gallery send failed for image %s", row["id"])
+    if sent == 0:
+        await message.answer("n-am găsit pozele salvate 😕")
+
+
+@router.message(Command("referral"))
+async def on_referral(message: Message, container: Container) -> None:
+    """Show the user's referral link and rewards."""
+    user_id = message.from_user.id
+    username = container.settings.bot_username
+    if not username:
+        try:
+            username = (await container.bot.get_me()).username
+        except Exception:
+            username = None
+    if not username:
+        await message.answer("linkul de referință nu e disponibil momentan.")
+        return
+    count = await container.db.get_referral_count(user_id)
+    lines = [
+        "💎 invită-ți prietenii:",
+        f"• linkul tău: https://t.me/{username}?start=ref_{user_id}",
+        f"• prieteni invitați: {count}",
+    ]
+    settings = container.settings
+    if settings.referral_reward_days:
+        lines.append(f"• recompensă: {settings.referral_reward_days} zile Premium / invitat")
+    if settings.referral_reward_credits:
+        lines.append(f"• recompensă: {settings.referral_reward_credits} poze speciale / invitat")
     await message.answer("\n".join(lines))

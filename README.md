@@ -23,6 +23,12 @@ Telegram Stars.
 - **NSFW images** — FLUX.1-dev + SLDR NSFW LoRA + ReActor face swap, generated
   uncensored on a RunPod serverless endpoint (SDXL fallback).
 - **Voice notes** — ElevenLabs or Edge TTS, converted to Ogg/Opus via `ffmpeg`.
+- **Voice input (STT)** — Aura hears your voice notes too (Whisper transcription).
+- **Undress / img2img** — upload a photo and get a nude version (Flux img2img + ReActor).
+- **Image gallery & regenerate** — every photo is saved; regenerate or change pose with one tap.
+- **Referrals** — share your invite link (`t.me/…?start=ref_…`) and earn rewards.
+- **Free trial** — new users get a few free NSFW images before the hard paywall.
+- **Mini App** — a Telegram WebApp for profile, pricing and gallery.
 - **Proactive check-ins** — an APScheduler job pings you after 18–36 hours of
   silence, within daytime hours, with a cooldown to avoid spam.
 - **Monetization** — Telegram Stars: Premium / Super Premium subscriptions, NSFW
@@ -248,9 +254,10 @@ All payments use Telegram Stars (`XTR`) via `send_invoice`.
 Aura uses **DeepSeek V4.1 Flash** (`deepseek/deepseek-v4.1-flash`) for strong
 Romanian conversation. It's an aligned model, so for very explicit/adult topics
 it may still refuse despite `ALLOW_UNFILTERED=true` — the bot falls back to canned
-in-character replies so Aura never breaks character or goes silent. For a fully
-uncensored companion, switch `OPENROUTER_MODEL` to an abliterated model such as
-`cognitivecomputations/dolphin-mistral-24b-venice-edition`.
+in-character replies so Aura never breaks character or goes silent. For fully
+uncensored roleplay, set `UNCENSORED_MODEL` to an abliterated model (e.g.
+`cognitivecomputations/dolphin-mistral-24b-venice-edition`) — the bot then routes
+chat through it whenever `ALLOW_UNFILTERED=true`.
 
 ## Testing
 

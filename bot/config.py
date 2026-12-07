@@ -76,6 +76,31 @@ class Settings(BaseSettings):
     super_nsfw_daily_limit: int = 5  # NSFW images/day for Super Premium
     subscription_days: int = 30
 
+    # Uncensored LLM (explicit roleplay)
+    uncensored_model: str | None = None  # abliterated model used when ALLOW_UNFILTERED=true
+
+    # Speech-to-text (incoming voice notes)
+    stt_enabled: bool = True  # transcribe voice notes into text
+    stt_model: str = "openai/whisper-1"  # OpenRouter transcription model
+
+    # Undress / img2img
+    undress_trigger: str = "dezbraca,dezbracă,dezbraca-ma,undress"  # comma-separated
+    undress_denoise: float = 0.65  # img2img strength (0..1)
+
+    # Image gallery
+    images_dir: str = "media"  # where generated images are stored (gitignored)
+
+    # Referrals (t.me/<bot_username>?start=ref_<user_id>)
+    bot_username: str | None = None  # bot username for referral links
+    referral_reward_credits: int = 0  # NSFW credits granted to referrer per invite (0 = disabled)
+    referral_reward_days: int = 0  # Premium days granted per invite (0 = disabled)
+
+    # Free trial (NSFW) — hard paywall after this many free images
+    free_trial_nsfw_count: int = 0  # free NSFW images for new users (0 = disabled)
+
+    # Telegram Mini App
+    miniapp_url: str | None = None  # HTTPS URL of the Mini App (web_app button)
+
     @property
     def db_path(self) -> str:
         """Extract the plain SQLite file path from the SQLAlchemy-style URL."""

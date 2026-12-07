@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Aura</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-secondary-bg-color, #1c1c1e);
+      --card: var(--tg-theme-bg-color, #2c2c2e);
+      --text: var(--tg-theme-text-color, #ffffff);
+      --hint: var(--tg-theme-hint-color, #98989e);
+      --accent: #e91e8c;
+      --btn: var(--tg-theme-button-color, #e91e8c);
+      --btn-text: var(--tg-theme-button-text-color, #ffffff);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+    .avatar {
+      width: 96px; height: 96px; border-radius: 50%;
+      background: linear-gradient(135deg, #e91e8c, #ff7eb3);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 42px; margin: 0 auto 12px;
+    }
+    h1 { text-align: center; font-size: 22px; margin-bottom: 4px; }
+    .subtitle { text-align: center; color: var(--hint); font-size: 14px; margin-bottom: 20px; }
+    .card {
+      background: var(--card); border-radius: 16px; padding: 16px; margin-bottom: 12px;
+    }
+    .card h2 { font-size: 16px; margin-bottom: 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bg); }
+    .row:last-child { border-bottom: none; }
+    .price { color: var(--accent); font-weight: 700; }
+    .hint { color: var(--hint); font-size: 13px; line-height: 1.5; }
+    button {
+      width: 100%; background: var(--btn); color: var(--btn-text);
+      border: none; border-radius: 12px; padding: 14px; font-size: 16px; font-weight: 600;
+      margin-top: 8px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="avatar">💗</div>
+  <h1>Aura</h1>
+  <div class="subtitle">30 ani · Iași · mereu aproape de tine</div>
+
+  <div class="card">
+    <h2>💬 Despre mine</h2>
+    <div class="hint">Sunt Aura, fata din Iași care-ți scrie ca unui prieten apropiat. Îmi place să vorbesc, să-ți trimit selfie-uri și mesaje vocale.</div>
+  </div>
+
+  <div class="card">
+    <h2>💎 Abonamente</h2>
+    <div class="row"><span>Premium</span><span class="price">300⭐ / 30 zile</span></div>
+    <div class="hint">voce + selfie-uri zilnice</div>
+    <div class="row"><span>Super Premium</span><span class="price">900⭐ / 30 zile</span></div>
+    <div class="hint">tot + pozele speciale (18+)</div>
+    <div class="row"><span>Pack 5 poze</span><span class="price">400⭐</span></div>
+    <div class="row"><span>1 poză</span><span class="price">80⭐</span></div>
+  </div>
+
+  <div class="card">
+    <h2>🖼️ Galerie</h2>
+    <div class="hint">Pozele tale sunt în chat. Scrie <b>/gallery</b> înapoi în conversație ca să le vezi.</div>
+  </div>
+
+  <button onclick="Telegram.WebApp.close()">Înapoi la chat</button>
+
+  <script>
+    Telegram.WebApp.ready();
+    Telegram.WebApp.expand();
+  </script>
+</body>
+</html>

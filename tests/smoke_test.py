@@ -79,10 +79,80 @@ async def test_database_and_memory() -> None:
         await db.close()
 
 
+def test_image_ext() -> None:
+    from bot.services import images
+
+    assert images._ext(b"\xff\xd8\xffxxxx") == ".jpg"
+    assert images._ext(b"\x89PNG\r\n\x1a\nxxxx") == ".png"
+
+
+async def test_new_features() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(os.path.join(tmp, "test.db"))
+        await db.connect()
+
+        # generated images
+        img_id = await db.add_image(42, "42/abc.png", "nsfw", "prompt", "context")
+        assert img_id > 0
+        imgs = await db.get_images(42)
+        assert len(imgs) == 1 and imgs[0]["kind"] == "nsfw"
+        one = await db.get_image(img_id)
+        assert one and one["prompt"] == "prompt"
+        assert await db.count_images(42) == 1
+
+        # referrals
+        assert await db.add_referral(10, 42) is True
+        assert await db.add_referral(10, 42) is False  # duplicate referred_id
+        assert await db.get_referral_count(10) == 1
+        assert await db.get_referrer(42) == 10
+
+        # free trial counter
+        assert await db.get_trial_nsfw_used(42) == 0
+        await db.increment_trial_nsfw(42)
+        await db.increment_trial_nsfw(42)
+        assert await db.get_trial_nsfw_used(42) == 2
+
+        await db.close()
+
+
+async def test_billing_trial() -> None:
+    from bot.config import Settings
+    from bot.services.billing import BillingService
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(os.path.join(tmp, "test.db"))
+        await db.connect()
+        settings = Settings(
+            bot_token="x", openrouter_api_key="x", free_trial_nsfw_count=2, owner_id=1
+        )
+        billing = BillingService(db, settings)
+
+        # new age-verified user: 2 free trial NSFW images, then hard paywall
+        await db.set_age_verified(42)
+        r1 = await billing.check(42, "nsfw")
+        assert r1.allowed and not r1.use_credit
+        await billing.commit(42, "nsfw", r1)
+
+        r2 = await billing.check(42, "nsfw")
+        assert r2.allowed
+        await billing.commit(42, "nsfw", r2)
+
+        r3 = await billing.check(42, "nsfw")
+        assert not r3.allowed, "trial should be exhausted"
+
+        # age gate still blocks unverified users
+        assert not (await billing.check(43, "nsfw")).allowed
+
+        await db.close()
+
+
 def main() -> None:
     test_split_bubbles()
     test_persona()
+    test_image_ext()
     asyncio.run(test_database_and_memory())
+    asyncio.run(test_new_features())
+    asyncio.run(test_billing_trial())
     print("All smoke tests passed ✔")
 
 

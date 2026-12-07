@@ -13,6 +13,7 @@ from aiogram.types import (
     LabeledPrice,
     Message,
     PreCheckoutQuery,
+    WebAppInfo,
 )
 
 from bot.container import Container
@@ -27,8 +28,10 @@ PAYLOAD_NSFW_PACK = "nsfw_5"
 PAYLOAD_NSFW_ONE = "nsfw_1"
 
 
-def _menu_keyboard(age_verified: bool, is_super: bool) -> InlineKeyboardMarkup:
+def _menu_keyboard(age_verified: bool, is_super: bool, miniapp_url: str | None = None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    if miniapp_url:
+        rows.append([InlineKeyboardButton(text="Deschide Aura 💎", web_app=WebAppInfo(url=miniapp_url))])
     if not age_verified:
         rows.append([InlineKeyboardButton(text="Sunt major (18+) ✅", callback_data="confirm_18")])
     rows.append([InlineKeyboardButton(text="Premium — 300⭐ / 30 zile", callback_data="buy_premium")])
@@ -53,7 +56,7 @@ async def on_premium(message: Message, container: Container) -> None:
         "• poze speciale în plus — cumpără un pack când rămâi fără\n\n"
         "alege:"
     )
-    await message.answer(text, reply_markup=_menu_keyboard(age_verified, is_super))
+    await message.answer(text, reply_markup=_menu_keyboard(age_verified, is_super, container.settings.miniapp_url))
 
 
 @router.callback_query(F.data == "open_premium")
@@ -63,7 +66,7 @@ async def on_open_premium(callback: CallbackQuery, container: Container) -> None
     age_verified = await container.billing.is_age_verified(user_id)
     is_super = await container.billing.is_super(user_id)
     await callback.message.answer(
-        "alege ce ți se potrivește:", reply_markup=_menu_keyboard(age_verified, is_super)
+        "alege ce ți se potrivește:", reply_markup=_menu_keyboard(age_verified, is_super, container.settings.miniapp_url)
     )
 
 
@@ -72,7 +75,7 @@ async def on_confirm_18(callback: CallbackQuery, container: Container) -> None:
     await container.billing.mark_age_verified(callback.from_user.id)
     await callback.answer("gata, mulțumesc 😏")
     is_super = await container.billing.is_super(callback.from_user.id)
-    await callback.message.edit_reply_markup(reply_markup=_menu_keyboard(True, is_super))
+    await callback.message.edit_reply_markup(reply_markup=_menu_keyboard(True, is_super, container.settings.miniapp_url))
 
 
 @router.callback_query(F.data == "buy_premium")

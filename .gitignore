@@ -19,6 +19,9 @@ env/
 *.sqlite
 *.sqlite3
 
+# Generated media (image gallery)
+media/
+
 # OS / editor
 .DS_Store
 .idea/

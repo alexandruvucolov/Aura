@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
 from datetime import datetime
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
-from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from bot.container import Container
 from bot.persona import (
@@ -17,12 +25,13 @@ from bot.persona import (
     IDENTITY_REPLIES,
     NSFW_CANNED_REPLIES,
     PHOTO_ACK_REPLIES,
+    SELFIE_APPEARANCE_BASE,
     SELFIE_REPLIES,
     VOICE_REPLIES,
     build_selfie_prompt,
     build_system_prompt,
 )
-from bot.services import llm, media
+from bot.services import images, llm, media, stt
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +58,88 @@ def _paywall_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="Vezi Premium 💎", callback_data="open_premium")]]
     )
+
+
+def _image_buttons(image_id: int) -> InlineKeyboardMarkup:
+    """Regenerate / different-pose buttons attached to a generated image."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🔄 Regenerare", callback_data=f"regen:{image_id}"),
+                InlineKeyboardButton(text="🎭 Altă poză", callback_data=f"pose:{image_id}"),
+            ]
+        ]
+    )
+
+
+def _undress_trigger(text: str, trigger: str) -> bool:
+    lowered = text.lower()
+    words = [w.strip().lower() for w in trigger.split(",")]
+    return any(w and w in lowered for w in words)
+
+
+async def _save_and_send(
+    container: Container,
+    user_id: int,
+    data: bytes,
+    kind: str,
+    prompt: str | None,
+    context: str | None,
+    *,
+    with_buttons: bool = True,
+) -> int:
+    """Persist a generated image to disk + DB, then send it (with regen buttons)."""
+    rel = images.save_image_bytes(container.settings, user_id, data)
+    image_id = await container.db.add_image(user_id, rel, kind, prompt, context)
+    reply_markup = _image_buttons(image_id) if with_buttons else None
+    await container.bot.send_chat_action(user_id, action="upload_photo")
+    await container.bot.send_photo(
+        user_id, BufferedInputFile(data, filename="image.png"), reply_markup=reply_markup
+    )
+    return image_id
+
+
+async def _handle_undress(container: Container, user_id: int, image_bytes: bytes) -> None:
+    """Generate a nude version of an uploaded photo (img2img) and send it."""
+    access = await container.billing.check(user_id, "nsfw")
+    if not access.allowed:
+        await container.bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
+        return
+    prompt = (
+        f"nude photograph of {SELFIE_APPEARANCE_BASE}, "
+        "same pose, angle and background as the uploaded photo, "
+        "completely naked, fully nude, full body, detailed hands, detailed feet, "
+        "photorealistic, sharp focus"
+    )
+    image = await media.generate_undress(image_bytes, prompt)
+    if image is None:
+        await container.bot.send_message(user_id, "ups, nu am reușit să fac poza. încearcă din nou 😔")
+        return
+    await container.billing.commit(user_id, "nsfw", access)
+    await _save_and_send(container, user_id, image, "undress", prompt, None, with_buttons=False)
+
+
+async def _regenerate(callback: CallbackQuery, container: Container, *, same_prompt: bool) -> None:
+    """Re-generate an image from its stored record (regenerate / different pose)."""
+    user_id = callback.from_user.id
+    try:
+        image_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        return
+    row = await container.db.get_image(image_id)
+    if not row or row["user_id"] != user_id:
+        await callback.message.answer("nu am găsit poza.")
+        return
+    kind = row["kind"]
+    if same_prompt and row["prompt"]:
+        prompt = row["prompt"]
+    else:
+        prompt = build_selfie_prompt(row["context"] or "", nsfw=(kind == "nsfw"))
+    image = await media.generate_selfie(prompt, use_nsfw_lora=(kind == "nsfw"))
+    if image is None:
+        await callback.message.answer("ups, nu am reușit. încearcă din nou 😔")
+        return
+    await _save_and_send(container, user_id, image, kind, prompt, row["context"])
 
 
 class Debouncer:
@@ -111,8 +202,12 @@ class Debouncer:
             reply = random.choice(SELFIE_REPLIES)
         else:
             try:
+                model = None
+                if container.settings.allow_unfiltered and container.settings.uncensored_model:
+                    model = container.settings.uncensored_model
                 reply = await llm.chat(
-                    [{"role": "system", "content": system}, *history]
+                    [{"role": "system", "content": system}, *history],
+                    model=model,
                 )
             except Exception:
                 logger.exception("LLM chat failed")
@@ -137,15 +232,10 @@ class Debouncer:
             if not access.allowed:
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
             else:
-                image = await media.generate_selfie(
-                    build_selfie_prompt(combined, nsfw=nsfw_request),
-                    use_nsfw_lora=nsfw_request,
-                )
+                prompt = build_selfie_prompt(combined, nsfw=nsfw_request)
+                image = await media.generate_selfie(prompt, use_nsfw_lora=nsfw_request)
                 if image is not None:
-                    await bot.send_chat_action(user_id, action="upload_photo")
-                    await bot.send_photo(
-                        user_id, BufferedInputFile(image, filename="selfie.jpg"),
-                    )
+                    await _save_and_send(container, user_id, image, kind, prompt, combined)
                     await container.billing.commit(user_id, kind, access)
 
         if should_voice:
@@ -223,6 +313,79 @@ async def on_message(message: Message, container: Container) -> None:
 
 @router.message(F.photo)
 async def on_photo(message: Message, container: Container) -> None:
-    """React to an uploaded photo. Aura's face is fixed (REFERENCE_IMAGE_URL),
-    so user uploads never overwrite the reference — she just responds to it."""
-    await message.answer(random.choice(PHOTO_ACK_REPLIES))
+    """Handle an uploaded photo: auto-"undress" on trigger, else offer a button."""
+    user_id = message.from_user.id
+    photo = message.photo[-1]  # largest available size
+    caption = message.caption or ""
+    try:
+        file = await container.bot.get_file(photo.file_id)
+        raw = await container.bot.download_file(file.file_path)
+        data = raw.read() if hasattr(raw, "read") else raw
+    except Exception:
+        logger.exception("Failed to download uploaded photo")
+        await message.answer(random.choice(PHOTO_ACK_REPLIES))
+        return
+
+    if _undress_trigger(caption, container.settings.undress_trigger):
+        await _handle_undress(container, user_id, data)
+        return
+
+    reply_markup = None
+    if await container.billing.is_age_verified(user_id):
+        key = uuid4().hex[:12]
+        images.save_upload_bytes(container.settings, user_id, data, key)
+        reply_markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔞 Dezbracă-mă", callback_data=f"undress:{key}")]
+            ]
+        )
+    await message.answer(random.choice(PHOTO_ACK_REPLIES), reply_markup=reply_markup)
+
+
+@router.message(F.voice)
+async def on_voice(message: Message, container: Container) -> None:
+    """Transcribe an incoming voice note and feed it into the normal chat pipeline."""
+    user_id = message.from_user.id
+    try:
+        file = await container.bot.get_file(message.voice.file_id)
+        raw = await container.bot.download_file(file.file_path)
+        data = raw.read() if hasattr(raw, "read") else raw
+        text = await stt.transcribe(data)
+    except Exception:
+        logger.exception("STT handler failed")
+        text = None
+    if not text:
+        await message.answer("nu am auzit bine, scrie-mi te rog 😅")
+        return
+    await message.answer(f"am auzit: {text}")
+    now = datetime.now(ZoneInfo(container.settings.timezone))
+    await container.db.record_user_message(user_id, text, now.isoformat())
+    if container.debouncer is None:
+        container.debouncer = Debouncer(container)
+    await container.debouncer.enqueue(user_id, text)
+
+
+@router.callback_query(F.data.startswith("undress:"))
+async def on_undress_callback(callback: CallbackQuery, container: Container) -> None:
+    await callback.answer()
+    user_id = callback.from_user.id
+    key = callback.data.split(":", 1)[1]
+    path = images.image_path(container.settings, f"{user_id}/uploads/{key}.jpg")
+    if not os.path.exists(path):
+        await callback.message.answer("poza a expirat, trimite-o din nou 😅")
+        return
+    with open(path, "rb") as f:
+        data = f.read()
+    await _handle_undress(container, user_id, data)
+
+
+@router.callback_query(F.data.startswith("regen:"))
+async def on_regen_callback(callback: CallbackQuery, container: Container) -> None:
+    await callback.answer("generez din nou...")
+    await _regenerate(callback, container, same_prompt=True)
+
+
+@router.callback_query(F.data.startswith("pose:"))
+async def on_pose_callback(callback: CallbackQuery, container: Container) -> None:
+    await callback.answer("generez altă poză...")
+    await _regenerate(callback, container, same_prompt=False)

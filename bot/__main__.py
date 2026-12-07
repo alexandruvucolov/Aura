@@ -28,6 +28,8 @@ async def set_default_commands(bot: Bot) -> None:
             BotCommand(command="start", description="Salut"),
             BotCommand(command="premium", description="Abonamente & poze 💎"),
             BotCommand(command="status", description="Status abonament 💎"),
+            BotCommand(command="gallery", description="Pozele tale 💕"),
+            BotCommand(command="referral", description="Invită prieteni 💎"),
             BotCommand(command="reset", description="Șterge istoricul recent"),
             BotCommand(command="memory", description="Ce își amintește Aura"),
         ]
