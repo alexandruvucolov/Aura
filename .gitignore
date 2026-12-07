@@ -19,10 +19,6 @@ env/
 *.sqlite
 *.sqlite3
 
-# Telethon userbot sessions
-*.session
-*.session-journal
-
 # OS / editor
 .DS_Store
 .idea/
