@@ -8,7 +8,7 @@ import os
 import signal
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 
 from bot.config import get_settings
 from bot.container import Container
@@ -62,6 +62,16 @@ async def main() -> None:
 
     async def on_startup() -> None:
         await set_default_commands(bot)
+        if settings.miniapp_url:
+            try:
+                await bot.set_chat_menu_button(
+                    menu_button=MenuButtonWebApp(
+                        text="Aura 💎", web_app=WebAppInfo(url=settings.miniapp_url)
+                    )
+                )
+                logger.info("Mini App menu button set")
+            except Exception:
+                logger.exception("Failed to set Mini App menu button")
         scheduler.start()
         logger.info("Aura is up and running")
 
@@ -69,10 +79,11 @@ async def main() -> None:
         scheduler.shutdown()
         await db.close()
 
+    dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
+
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(
-        bot, on_startup=on_startup, on_shutdown=on_shutdown, handle_signals=False
-    )
+    await dp.start_polling(bot, handle_signals=False)
 
 
 def run() -> None:
