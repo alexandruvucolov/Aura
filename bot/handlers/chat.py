@@ -330,7 +330,6 @@ async def on_photo(message: Message, container: Container) -> None:
         await _handle_undress(container, user_id, data)
         return
 
-    reply_markup = None
     if await container.billing.is_age_verified(user_id):
         key = uuid4().hex[:12]
         images.save_upload_bytes(container.settings, user_id, data, key)
@@ -339,7 +338,9 @@ async def on_photo(message: Message, container: Container) -> None:
                 [InlineKeyboardButton(text="🔞 Dezbracă-mă", callback_data=f"undress:{key}")]
             ]
         )
-    await message.answer(random.choice(PHOTO_ACK_REPLIES), reply_markup=reply_markup)
+        await message.answer("👇", reply_markup=reply_markup)
+    else:
+        await message.answer(random.choice(PHOTO_ACK_REPLIES))
 
 
 @router.message(F.voice)
