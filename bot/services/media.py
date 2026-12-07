@@ -298,7 +298,7 @@ async def generate_comfyui_serverless(
     prompt: str,
     *,
     width: int = 768,
-    height: int = 1344,
+    height: int = 1024,
     steps: int = 35,
     cfg: float = 5.0,
 ) -> bytes | None:
@@ -488,7 +488,7 @@ async def generate_flux_serverless(
     prompt: str,
     *,
     width: int = 768,
-    height: int = 1344,
+    height: int = 1024,
     steps: int = 25,
 ) -> bytes | None:
     """Generate NSFW via RunPod serverless using FLUX.1-dev + NSFW LoRA + ReActor."""
