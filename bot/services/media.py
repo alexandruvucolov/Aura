@@ -509,7 +509,7 @@ async def generate_flux_serverless(
         "4": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux1-dev-fp8.safetensors", "weight_dtype": "default"}},
         "5": {"class_type": "DualCLIPLoader", "inputs": {"clip_name1": "clip_l.safetensors", "clip_name2": "t5xxl_fp8_e4m3fn.safetensors", "type": "flux"}},
         "6": {"class_type": "VAELoader", "inputs": {"vae_name": "flux-vae-bf16.safetensors"}},
-        "7": {"class_type": "LoraLoader", "inputs": {"lora_name": "nsfw_master_flux.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["5", 0]}},
+        "7": {"class_type": "LoraLoader", "inputs": {"lora_name": "sldr_flux_nsfw_v2-studio.safetensors", "strength_model": 1.0, "strength_clip": 1.0, "model": ["4", 0], "clip": ["5", 0]}},
         "8": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["7", 1]}},
         "9": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["7", 1]}},
         "10": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
