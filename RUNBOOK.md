@@ -1,6 +1,6 @@
 # Aura — Restart Runbook
 
-Last working version: git commit `a7dcbac` (FLUX.1-dev + SLDR NSFW LoRA on RunPod serverless, with ReActor face swap).
+Last working version: git commit `2ba7a7d` (bot-only; FLUX.1-dev + SLDR NSFW LoRA on RunPod serverless, with ReActor face swap).
 
 ## Architecture
 - **Bot** (Python, `python -m bot`) runs on the Oracle Cloud VM `134.98.134.8` as systemd service `aura` (user `opc`, SSH key `~/.ssh/aura.key`, code at `~/aura`).
