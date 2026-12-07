@@ -6,6 +6,10 @@ aura_volume:
     checkpoints: models/checkpoints
     loras: models/loras
     vae: models/vae
+    unet: models/unet
+    diffusion_models: models/unet
+    clip: models/clip
+    text_encoders: models/clip
     insightface: models/insightface
     facerestore_models: models/facerestore_models
     ipadapter: models/ipadapter
