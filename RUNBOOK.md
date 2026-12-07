@@ -1,49 +1,53 @@
 # Aura — Restart Runbook
 
-Last working version: git commit `574d905` (rotating bedroom scenes + ReActor face swap).
+Last working version: git commit `a7dcbac` (FLUX.1-dev + SLDR NSFW LoRA on RunPod serverless, with ReActor face swap).
 
-## Current pod
-- Pod id: `hiuxqn0ap3fj9e`
-- ComfyUI API: `https://hiuxqn0ap3fj9e-8188.proxy.runpod.net` (password in `.env`)
-- SSH: `ssh -tt -i ~/.ssh/id_ed25519_atech_tools hiuxqn0ap3fj9e-644113ef@ssh.runpod.io`
-  (the `-644113ef` suffix may change if the pod is recreated; grab the current SSH command from the RunPod dashboard → Connect)
+## Architecture
+- **Bot** (Python, `python -m bot`) runs on the Oracle Cloud VM `134.98.134.8` as systemd service `aura` (user `opc`, SSH key `~/.ssh/aura.key`, code at `~/aura`).
+- **NSFW images** ("goala"): FLUX.1-dev fp8 + SLDR NSFW LoRA → full-body prompt → ReActor face swap with `aura_reference.jpg`, all in one RunPod **serverless** workflow. SDXL (RealVisXL/Juggernaut) remains as fallback.
+- **SFW selfies**: OpenAI GPT Image (`gpt-image-2/edit`) + reference face, low quality, portrait.
 
-## Saved state
-- **NSFW** ("goala"): Juggernaut XL V9 (no LoRA) → full-body bedroom-scene prompt → ReActor face swap with `aura_reference.jpg` → fallback: no-face generation.
-- **SFW** selfies: OpenAI GPT Image (`gpt-image-2/edit`) + reference face, low quality, portrait.
+## NSFW image generation (RunPod serverless)
+- Endpoint id: `2j485xp0cxj1v1` (name `obnoxious_jade_yak`).
+- Worker image: `ghcr.io/alexandruvucolov/aura-worker:<sha>` — built by GitHub Actions on any `worker/**` push (see `.github/workflows/build-worker.yml`). It pushes `:latest` **and** `:<full-sha>`.
+- **Important:** the endpoint template is pinned to a *specific image SHA*, not `:latest`. After a worker rebuild you must point the endpoint at the new SHA, otherwise warm workers keep serving the old image. Update via GraphQL:
+  ```bash
+  curl -s -X POST https://api.runpod.io/graphql \
+    -H "Authorization: Bearer $RUNPOD_API_KEY" -H 'Content-Type: application/json' \
+    -d '{"query":"mutation { saveTemplate(input: { id: \"<TEMPLATE_ID>\", name: \"<TEMPLATE_NAME>\", imageName: \"ghcr.io/alexandruvucolov/aura-worker:<NEW_FULL_SHA>\", containerDiskInGb: 5, volumeInGb: 0, dockerArgs: \"\", env: [] }) { id imageName } }"}'
+  ```
+  (Get `<TEMPLATE_ID>`/`<TEMPLATE_NAME>` via `{ myself { endpoints { template { id name imageName } } } }`.) Warm workers idle out after `idleTimeout` (120s); the next request cold-starts with the new image.
 
-## What lives on the persistent volume (`/workspace/runpod-slim/ComfyUI`)
-This volume survives pod stop/terminate, so a new pod gets everything automatically:
-- Checkpoints: `JuggernautXL_V9.safetensors`, `ponyV6XL.safetensors`, `sd_xl_base_1.0.safetensors`
-- ReActor plugin: `custom_nodes/ComfyUI-ReActor` (SFW filter patched off in `scripts/reactor_sfw.py` → `nsfw_image` returns False)
-- ReActor deps: `onnx` + `onnxruntime-gpu` installed in the venv `.venv-cu132` (the venv uses `--system-site-packages`, so `onnx` must be force-installed with `--ignore-installed` or it silently skips to the ephemeral system copy)
-- Models: `models/insightface/inswapper_128.onnx`, `models/facerestore_models/GFPGANv1.*.pth`
-- Reference face: `input/aura_reference.jpg`
-- ComfyUI venv: `.venv-cu132`
+### Flux models on the network volume `fg4g1kcntw`
+Mounted at `/runpod-volume` in the worker; ComfyUI is under `runpod-slim/ComfyUI` (see `worker/extra_model_paths.yaml`). Models live under `models/`:
+- `unet/flux1-dev-fp8.safetensors` (~17.2 GB)
+- `clip/t5xxl_fp8_e4m3fn.safetensors` (~4.9 GB) + `clip/clip_l.safetensors`
+- `vae/flux-vae-bf16.safetensors`
+- `loras/sldr_flux_nsfw_v2-studio.safetensors` (ungated HF)
+- ReActor: `models/insightface/inswapper_128.onnx`, `facerestore_models/GFPGANv1.*.pth`
 
-## Restart procedure
+Volume quota is ~46 GB (MojoFS stalls on large writes; use a Python streaming downloader + retry loop, and verify sizes).
 
-### 1. Start the pod
-RunPod dashboard → Pods → pod `hiuxqn0ap3fj9e` → Start/Resume.
-ComfyUI auto-starts on boot (runs `main.py --enable-manager --listen 127.0.0.1 --port 18188`).
-Wait ~1 min, then check the API is up:
-```
-curl -H "Authorization: Bearer $RUNPOD_COMFYUI_PASSWORD" https://hiuxqn0ap3fj9e-8188.proxy.runpod.net/object_info > /dev/null
-```
-If ComfyUI is NOT auto-started, start it manually over SSH:
-```bash
-cd /workspace/runpod-slim/ComfyUI
-nohup .venv-cu132/bin/python main.py --listen 127.0.0.1 --port 18188 > /tmp/comfyui.log 2>&1 &
-```
-
-### 2. Start bot + userbot (local)
+## Deploy bot changes to Oracle
 ```bash
 cd /Users/alexandruvucolov/Documents/App/Projects/Aura
-nohup .venv/bin/python -m bot > /tmp/bot.log 2>&1 &
-nohup .venv/bin/python -u -m bot.userbot > /tmp/userbot.log 2>&1 &
+tar czf /tmp/aura.tar.gz bot/<changed-files...>
+scp -i ~/.ssh/aura.key -o BatchMode=yes -o ConnectTimeout=30 /tmp/aura.tar.gz opc@134.98.134.8:~/
+ssh -i ~/.ssh/aura.key -o BatchMode=yes -o ConnectTimeout=30 opc@134.98.134.8 \
+  'tar -C ~/aura -xzf ~/aura.tar.gz && sudo systemctl restart aura && sleep 9 && sudo systemctl is-active aura'
 ```
-Confirm: `grep "Run polling" /tmp/bot.log` and `grep "running as" /tmp/userbot.log`
+Notes:
+- Do **not** overwrite `~/aura/.env` or `~/aura/companion.db` — only ship code files.
+- The free-tier VM can get slow under load; SSH may briefly fail with "Connection timed out during banner exchange". Retry after a minute.
 
-### 3. Test
-Send "trimite-mi o poza goala". First image after pod start is slow (~5–10 min, models load from network disk); after that ~40s.
+## Test procedure
+1. Send "trimite-mi o poza goala" (NSFW trigger `goala`) from Telegram.
+2. First request cold-starts the serverless worker (~2–3 min: image pull + Flux model load from volume). Warm requests are faster.
+3. Validate: full-body nude, correct reference face, no 6 fingers / fused legs / clothes.
+
+## Direct endpoint test (optional)
+```bash
+cd /Users/alexandruvucolov/Documents/App/Projects/Aura
+.venv/bin/python /tmp/flux_nsfw_test.py   # saves /tmp/flux_nsfw_result.png
+```
 
