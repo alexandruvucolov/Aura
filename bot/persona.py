@@ -221,9 +221,9 @@ def build_selfie_prompt(context: str, nsfw: bool = False) -> str:
     if nsfw:
         scene = random.choice(NSFW_SCENES)
         prompt = (
-            f"(full body shot:1.3), (full length shot:1.3), "
+            f"(three-quarter body shot:1.3), (medium shot:1.2), "
             f"photograph of {SELFIE_APPEARANCE_BASE}, {scene}, "
-            f"full body in frame, face clearly visible, detailed hands, detailed feet, "
+            f"face clearly visible, detailed hands, "
             f"soft warm lighting, photorealistic, sharp focus"
         )
     else:
