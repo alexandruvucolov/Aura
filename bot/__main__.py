@@ -62,6 +62,12 @@ async def main() -> None:
 
     async def on_startup() -> None:
         await set_default_commands(bot)
+        try:
+            await bot.set_my_description(
+                "Companion AI (18+) — chat, voce și poze. Personaj fictiv."
+            )
+        except Exception:
+            logger.exception("Failed to set bot description")
         if settings.miniapp_url:
             try:
                 await bot.set_chat_menu_button(

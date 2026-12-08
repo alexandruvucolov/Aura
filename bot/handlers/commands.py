@@ -48,7 +48,7 @@ async def on_start(message: Message, container: Container) -> None:
     await container.db.ensure_user(user_id)
     await _handle_referral(message, container, user_id)
     text = (
-        f"hei, sunt {PERSONA_NAME} ✨\n"
+        f"hei, sunt {PERSONA_NAME} ✨ — companionul tău AI\n"
         "în sfârșit ai venit. scrie-mi ca unui prieten.\n\n"
         "câteva lucruri pe care le pot face:\n"
         "/premium — vezi abonamentele și pozele 💎\n"

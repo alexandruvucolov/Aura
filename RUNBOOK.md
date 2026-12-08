@@ -67,3 +67,14 @@ cd /Users/alexandruvucolov/Documents/App/Projects/Aura
 - **Mini App** — `miniapp/index.html` needs HTTPS hosting (any static host, or
   nginx on this VM). Set `MINIAPP_URL` to enable the "Deschide Aura 💎" button.
 
+## Compliance notes
+- Aura is positioned as an **AI companion** — the `/start` message and the bot's
+  profile description say so. The persona stays in character but never claims to
+  be a real human.
+- **Undress** (`🔞 Dezbracă-mă`): the output is always Aura (her face via ReActor
+  + her body), never the uploaded person. Market it as *"see Aura in this pose"*,
+  not *"undress any photo"* — that phrasing attracts non-consensual deepfake use
+  and is banned by Telegram.
+- The 18+ gate is self-declared; if you move to app stores or a real payment
+  processor, you'll need stronger age verification.
+
