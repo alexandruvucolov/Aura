@@ -9,11 +9,11 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import FSInputFile, Message
+from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
 from bot.container import Container
 from bot.persona import PERSONA_NAME
-from bot.services import images
+from bot.services import images, stats
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,14 @@ async def on_start(message: Message, container: Container) -> None:
         "/reset — șterg istoricul recent\n"
         "/memory — vezi ce îmi amintesc despre tine"
     )
-    await message.answer(text)
+    reply_markup = None
+    if container.settings.miniapp_url:
+        reply_markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="Deschide Aura 💎", web_app=WebAppInfo(url=container.settings.miniapp_url))]
+            ]
+        )
+    await message.answer(text, reply_markup=reply_markup)
 
 
 @router.message(Command("reset"))
@@ -174,3 +181,11 @@ async def on_referral(message: Message, container: Container) -> None:
     if settings.referral_reward_credits:
         lines.append(f"• recompensă: {settings.referral_reward_credits} poze speciale / invitat")
     await message.answer("\n".join(lines))
+
+
+@router.message(Command("stats"))
+async def on_stats(message: Message, container: Container) -> None:
+    """Owner-only dashboard."""
+    if not await container.billing.is_owner(message.from_user.id):
+        return
+    await message.answer(await stats.build_stats_text(container))

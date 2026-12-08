@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     checkin_max_hours: int = 36
     checkin_day_start: int = 9
     checkin_day_end: int = 22
+    daily_stats_hour: int = 9  # hour (bot timezone) for the daily owner summary
 
     # Optional Phase 4 keys
     elevenlabs_api_key: str | None = None

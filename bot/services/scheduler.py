@@ -7,9 +7,10 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 
 from bot.persona import build_checkin_prompt
-from bot.services import llm
+from bot.services import llm, stats
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +21,28 @@ class CheckinScheduler:
         self._scheduler = AsyncIOScheduler()
 
     def start(self) -> None:
+        settings = self.container.settings
         self._scheduler.add_job(self._tick, "interval", hours=1, id="checkin_tick")
+        self._scheduler.add_job(
+            self._daily_stats,
+            CronTrigger(hour=settings.daily_stats_hour, minute=0, timezone=ZoneInfo(settings.timezone)),
+            id="daily_stats",
+        )
         self._scheduler.start()
 
     def shutdown(self) -> None:
         self._scheduler.shutdown(wait=False)
+
+    async def _daily_stats(self) -> None:
+        settings = self.container.settings
+        if settings.owner_id is None:
+            return
+        text = await stats.build_stats_text(self.container)
+        try:
+            await self.container.bot.send_message(settings.owner_id, text)
+            logger.info("Sent daily stats to owner %s", settings.owner_id)
+        except Exception:
+            logger.exception("Failed to send daily stats")
 
     async def _tick(self) -> None:
         settings = self.container.settings

@@ -157,6 +157,28 @@ async def test_billing_trial() -> None:
         await db.close()
 
 
+async def test_stats() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(os.path.join(tmp, "test.db"))
+        await db.connect()
+
+        await db.record_user_message(1, "hi")
+        await db.record_user_message(2, "hi")
+        await db.set_tier(2, "super", "2027-01-01T00:00:00+00:00")
+        await db.record_payment(1, "premium_30", 300)
+        await db.record_payment(1, "super_30", 900)
+        await db.add_image(1, "1/a.png", "nsfw")
+
+        s = await db.get_stats("2026-11-15")
+        assert s["total_users"] == 2
+        assert s["tiers"]["super"] == 1
+        assert s["revenue_total"] == 1200
+        assert s["images_total"] == 1
+        assert s["images_by_kind"]["nsfw"] == 1
+
+        await db.close()
+
+
 def main() -> None:
     test_split_bubbles()
     test_persona()
@@ -165,6 +187,7 @@ def main() -> None:
     asyncio.run(test_database_and_memory())
     asyncio.run(test_new_features())
     asyncio.run(test_billing_trial())
+    asyncio.run(test_stats())
     print("All smoke tests passed ✔")
 
 

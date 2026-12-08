@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS referrals (
     created_at TEXT NOT NULL,
     PRIMARY KEY (referred_id)
 );
+
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    stars INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments (user_id);
 """
 
 
@@ -98,6 +107,7 @@ class Database:
             ("nsfw_credits", "INTEGER NOT NULL DEFAULT 0"),
             ("age_verified", "INTEGER NOT NULL DEFAULT 0"),
             ("trial_nsfw_used", "INTEGER NOT NULL DEFAULT 0"),
+            ("created_at", "TEXT"),
         ):
             if name not in cols:
                 await self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
@@ -121,12 +131,13 @@ class Database:
         self, user_id: int, content: str, created_at: str | None = None
     ) -> None:
         """Store an inbound message and bump the fact-extraction counter."""
-        await self.add_message(user_id, "user", content, created_at)
+        ts = created_at or utc_now_iso()
+        await self.add_message(user_id, "user", content, ts)
         await self.conn.execute(
-            "INSERT INTO users (user_id, messages_since_extraction) VALUES (?, 1) "
+            "INSERT INTO users (user_id, messages_since_extraction, created_at) VALUES (?, 1, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET "
             "messages_since_extraction = messages_since_extraction + 1",
-            (user_id,),
+            (user_id, ts),
         )
         await self.conn.commit()
 
@@ -368,3 +379,45 @@ class Database:
             (user_id,),
         )
         await self.conn.commit()
+
+    # ── payments / revenue ──────────────────────────────────────────────
+    async def record_payment(
+        self, user_id: int, payload: str, stars: int, created_at: str | None = None
+    ) -> None:
+        await self.conn.execute(
+            "INSERT INTO payments (user_id, payload, stars, created_at) VALUES (?, ?, ?, ?)",
+            (user_id, payload, stars, created_at or utc_now_iso()),
+        )
+        await self.conn.commit()
+
+    # ── stats (owner dashboard / daily summary) ─────────────────────────
+    async def get_stats(self, day: str) -> dict:
+        """Aggregate metrics. ``day`` is 'YYYY-MM-DD' in the bot's timezone."""
+
+        async def scalar(sql: str, params: tuple = ()) -> int:
+            cursor = await self.conn.execute(sql, params)
+            row = await cursor.fetchone()
+            await cursor.close()
+            return int(row[0]) if row and row[0] is not None else 0
+
+        return {
+            "total_users": await scalar("SELECT COUNT(*) FROM users"),
+            "new_today": await scalar("SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (day + "%",)),
+            "active_today": await scalar("SELECT COUNT(*) FROM users WHERE last_interaction LIKE ?", (day + "%",)),
+            "age_verified": await scalar("SELECT COUNT(*) FROM users WHERE age_verified = 1"),
+            "referrals": await scalar("SELECT COUNT(*) FROM referrals"),
+            "credits_outstanding": await scalar("SELECT COALESCE(SUM(nsfw_credits), 0) FROM users"),
+            "tiers": {
+                "free": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'free'"),
+                "premium": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'premium'"),
+                "super": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'super'"),
+            },
+            "images_total": await scalar("SELECT COUNT(*) FROM images"),
+            "images_today": await scalar("SELECT COUNT(*) FROM images WHERE created_at LIKE ?", (day + "%",)),
+            "images_by_kind": {
+                kind: await scalar("SELECT COUNT(*) FROM images WHERE kind = ?", (kind,))
+                for kind in ("sfw", "nsfw", "undress")
+            },
+            "revenue_total": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments"),
+            "revenue_today": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments WHERE created_at LIKE ?", (day + "%",)),
+        }

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -150,6 +152,9 @@ async def on_successful_payment(message: Message, container: Container) -> None:
     payment = message.successful_payment
     payload = payment.invoice_payload
     user_id = message.from_user.id
+
+    now = datetime.now(ZoneInfo(container.settings.timezone)).isoformat()
+    await container.db.record_payment(user_id, payload, payment.total_amount, now)
 
     if payload == PAYLOAD_PREMIUM:
         await container.billing.grant(user_id, "premium", container.settings.subscription_days)
