@@ -480,6 +480,12 @@ async def on_photo(message: Message, container: Container) -> None:
 async def on_voice(message: Message, container: Container) -> None:
     """Transcribe an incoming voice note and feed it into the normal chat pipeline."""
     user_id = message.from_user.id
+    # Whisper costs per minute — skip long notes before we even download them.
+    if (message.voice.duration or 0) > container.settings.stt_max_seconds:
+        await message.answer(
+            f"vocea mea e pe minute... ține-o sub {container.settings.stt_max_seconds}s 😅"
+        )
+        return
     try:
         file = await container.bot.get_file(message.voice.file_id)
         raw = await container.bot.download_file(file.file_path)

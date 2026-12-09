@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     # Speech-to-text (incoming voice notes)
     stt_enabled: bool = True  # transcribe voice notes into text
     stt_model: str = "openai/whisper-1"  # OpenRouter transcription model
+    stt_max_seconds: int = 60  # ignore (no transcription cost) longer voice notes
 
     # Undress / img2img
     undress_trigger: str = "dezbraca,dezbracă,dezbraca-ma,undress"  # comma-separated
