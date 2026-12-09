@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS payments (
     user_id INTEGER NOT NULL,
     payload TEXT NOT NULL,
     stars INTEGER NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    charge_id TEXT,
+    refunded INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments (user_id);
 """
@@ -92,15 +94,24 @@ class Database:
     async def connect(self) -> None:
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
+        # WAL makes the immediate os._exit() on SIGTERM safe and lets readers
+        # (e.g. sqlite3 CLI) coexist with the bot; busy_timeout avoids
+        # "database is locked" errors under brief contention.
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.execute("PRAGMA busy_timeout=5000")
         await self._conn.executescript(SCHEMA)
         await self._migrate()
         await self._conn.commit()
 
-    async def _migrate(self) -> None:
-        """Add billing columns to pre-existing users tables."""
-        cursor = await self._conn.execute("PRAGMA table_info(users)")
+    async def _columns(self, table: str) -> set[str]:
+        cursor = await self._conn.execute(f"PRAGMA table_info({table})")
         cols = {row["name"] for row in await cursor.fetchall()}
         await cursor.close()
+        return cols
+
+    async def _migrate(self) -> None:
+        """Add columns introduced after the first release to existing tables."""
+        cols = await self._columns("users")
         for name, ddl in (
             ("tier", "TEXT NOT NULL DEFAULT 'free'"),
             ("premium_until", "TEXT"),
@@ -111,6 +122,19 @@ class Database:
         ):
             if name not in cols:
                 await self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+
+        # Payments: Telegram charge id (idempotency + refunds) and refund flag.
+        cols = await self._columns("payments")
+        for name, ddl in (
+            ("charge_id", "TEXT"),
+            ("refunded", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in cols:
+                await self._conn.execute(f"ALTER TABLE payments ADD COLUMN {name} {ddl}")
+        # NULLs are allowed multiple times in a UNIQUE index (legacy rows).
+        await self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_charge_id ON payments (charge_id)"
+        )
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -156,12 +180,17 @@ class Database:
         await self.conn.commit()
 
     # ── user state ──────────────────────────────────────────────────────
-    async def ensure_user(self, user_id: int) -> None:
-        await self.conn.execute(
-            "INSERT INTO users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
-            (user_id,),
+    async def ensure_user(self, user_id: int, created_at: str | None = None) -> bool:
+        """Create the user row if missing. Returns True if the user is new."""
+        cursor = await self.conn.execute(
+            "INSERT INTO users (user_id, created_at) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id, created_at or utc_now_iso()),
         )
+        created = cursor.rowcount > 0
+        await cursor.close()
         await self.conn.commit()
+        return created
 
     async def get_user(self, user_id: int) -> dict | None:
         cursor = await self.conn.execute(
@@ -256,10 +285,23 @@ class Database:
         )
         await self.conn.commit()
 
-    async def consume_nsfw_credit(self, user_id: int) -> None:
-        await self.conn.execute(
-            "UPDATE users SET nsfw_credits = MAX(0, nsfw_credits - 1) WHERE user_id = ?",
+    async def consume_nsfw_credit(self, user_id: int) -> bool:
+        """Atomically take one credit. Returns False if the user had none left."""
+        cursor = await self.conn.execute(
+            "UPDATE users SET nsfw_credits = nsfw_credits - 1 "
+            "WHERE user_id = ? AND nsfw_credits > 0",
             (user_id,),
+        )
+        consumed = cursor.rowcount > 0
+        await cursor.close()
+        await self.conn.commit()
+        return consumed
+
+    async def remove_nsfw_credits(self, user_id: int, count: int) -> None:
+        """Take back credits (e.g. after a refund), never going below zero."""
+        await self.conn.execute(
+            "UPDATE users SET nsfw_credits = MAX(0, nsfw_credits - ?) WHERE user_id = ?",
+            (count, user_id),
         )
         await self.conn.commit()
 
@@ -284,6 +326,15 @@ class Database:
         await self.conn.execute(
             "INSERT INTO usage (user_id, kind, day, count) VALUES (?, ?, ?, 1) "
             "ON CONFLICT(user_id, kind, day) DO UPDATE SET count = count + 1",
+            (user_id, kind, day),
+        )
+        await self.conn.commit()
+
+    async def decrement_usage(self, user_id: int, kind: str, day: str) -> None:
+        """Undo one usage (generation failed after the slot was reserved)."""
+        await self.conn.execute(
+            "UPDATE usage SET count = MAX(0, count - 1) "
+            "WHERE user_id = ? AND kind = ? AND day = ?",
             (user_id, kind, day),
         )
         await self.conn.commit()
@@ -380,15 +431,64 @@ class Database:
         )
         await self.conn.commit()
 
-    # ── payments / revenue ──────────────────────────────────────────────
-    async def record_payment(
-        self, user_id: int, payload: str, stars: int, created_at: str | None = None
-    ) -> None:
+    async def decrement_trial_nsfw(self, user_id: int) -> None:
         await self.conn.execute(
-            "INSERT INTO payments (user_id, payload, stars, created_at) VALUES (?, ?, ?, ?)",
-            (user_id, payload, stars, created_at or utc_now_iso()),
+            "UPDATE users SET trial_nsfw_used = MAX(0, trial_nsfw_used - 1) WHERE user_id = ?",
+            (user_id,),
         )
         await self.conn.commit()
+
+    # ── payments / revenue ──────────────────────────────────────────────
+    async def record_payment(
+        self,
+        user_id: int,
+        payload: str,
+        stars: int,
+        created_at: str | None = None,
+        charge_id: str | None = None,
+    ) -> bool:
+        """Store a payment. Returns False if ``charge_id`` was already recorded
+        (Telegram re-delivered the same successful_payment update)."""
+        cursor = await self.conn.execute(
+            "INSERT INTO payments (user_id, payload, stars, created_at, charge_id) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(charge_id) DO NOTHING",
+            (user_id, payload, stars, created_at or utc_now_iso(), charge_id),
+        )
+        inserted = cursor.rowcount > 0
+        await cursor.close()
+        await self.conn.commit()
+        return inserted
+
+    async def get_payment(self, charge_id: str) -> dict | None:
+        cursor = await self.conn.execute(
+            "SELECT id, user_id, payload, stars, created_at, charge_id, refunded "
+            "FROM payments WHERE charge_id = ?",
+            (charge_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return dict(row) if row else None
+
+    async def mark_payment_refunded(self, charge_id: str) -> bool:
+        """Flag a payment as refunded. Returns False if unknown or already refunded."""
+        cursor = await self.conn.execute(
+            "UPDATE payments SET refunded = 1 WHERE charge_id = ? AND refunded = 0",
+            (charge_id,),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        await self.conn.commit()
+        return changed
+
+    async def get_payments(self, user_id: int, limit: int = 10) -> list[dict]:
+        cursor = await self.conn.execute(
+            "SELECT id, user_id, payload, stars, created_at, charge_id, refunded "
+            "FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+        return [dict(row) for row in rows]
 
     # ── stats (owner dashboard / daily summary) ─────────────────────────
     async def get_stats(self, day: str) -> dict:
@@ -407,10 +507,21 @@ class Database:
             "age_verified": await scalar("SELECT COUNT(*) FROM users WHERE age_verified = 1"),
             "referrals": await scalar("SELECT COUNT(*) FROM referrals"),
             "credits_outstanding": await scalar("SELECT COALESCE(SUM(nsfw_credits), 0) FROM users"),
+            # Only *active* subscriptions — the tier column is never reset on
+            # expiry, so filter on premium_until (SQLite normalises the offset).
             "tiers": {
-                "free": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'free'"),
-                "premium": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'premium'"),
-                "super": await scalar("SELECT COUNT(*) FROM users WHERE tier = 'super'"),
+                "free": await scalar(
+                    "SELECT COUNT(*) FROM users WHERE tier NOT IN ('premium', 'super') "
+                    "OR premium_until IS NULL OR datetime(premium_until) <= datetime('now')"
+                ),
+                "premium": await scalar(
+                    "SELECT COUNT(*) FROM users WHERE tier = 'premium' "
+                    "AND datetime(premium_until) > datetime('now')"
+                ),
+                "super": await scalar(
+                    "SELECT COUNT(*) FROM users WHERE tier = 'super' "
+                    "AND datetime(premium_until) > datetime('now')"
+                ),
             },
             "images_total": await scalar("SELECT COUNT(*) FROM images"),
             "images_today": await scalar("SELECT COUNT(*) FROM images WHERE created_at LIKE ?", (day + "%",)),
@@ -418,6 +529,13 @@ class Database:
                 kind: await scalar("SELECT COUNT(*) FROM images WHERE kind = ?", (kind,))
                 for kind in ("sfw", "nsfw", "undress")
             },
-            "revenue_total": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments"),
-            "revenue_today": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments WHERE created_at LIKE ?", (day + "%",)),
+            "revenue_total": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments WHERE refunded = 0"),
+            "revenue_today": await scalar(
+                "SELECT COALESCE(SUM(stars), 0) FROM payments WHERE refunded = 0 AND created_at LIKE ?",
+                (day + "%",),
+            ),
+            "payments_today": await scalar(
+                "SELECT COUNT(*) FROM payments WHERE refunded = 0 AND created_at LIKE ?", (day + "%",)
+            ),
+            "refunds_total": await scalar("SELECT COUNT(*) FROM payments WHERE refunded = 1"),
         }

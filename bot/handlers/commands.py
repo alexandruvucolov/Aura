@@ -21,7 +21,11 @@ router = Router(name="commands")
 
 
 async def _handle_referral(message: Message, container: Container, user_id: int) -> None:
-    """Record a referral from a /start ref_<id> deep link and reward the referrer."""
+    """Record a referral from a /start ref_<id> deep link and reward the referrer.
+
+    Only called for brand-new users — otherwise existing users could be
+    "referred" (or refer each other) just to farm rewards.
+    """
     parts = (message.text or "").split()
     if len(parts) < 2 or not parts[1].startswith("ref_"):
         return
@@ -29,7 +33,9 @@ async def _handle_referral(message: Message, container: Container, user_id: int)
         referrer_id = int(parts[1][4:])
     except ValueError:
         return
-    if referrer_id == user_id or not await container.db.add_referral(referrer_id, user_id):
+    if referrer_id == user_id or await container.db.get_user(referrer_id) is None:
+        return  # self-referral or a made-up referrer id
+    if not await container.db.add_referral(referrer_id, user_id):
         return
     settings = container.settings
     if settings.referral_reward_days:
@@ -45,8 +51,9 @@ async def _handle_referral(message: Message, container: Container, user_id: int)
 @router.message(CommandStart())
 async def on_start(message: Message, container: Container) -> None:
     user_id = message.from_user.id
-    await container.db.ensure_user(user_id)
-    await _handle_referral(message, container, user_id)
+    now = datetime.now(ZoneInfo(container.settings.timezone)).isoformat()
+    if await container.db.ensure_user(user_id, now):
+        await _handle_referral(message, container, user_id)
     text = (
         f"hei, sunt {PERSONA_NAME} ✨ — companionul tău AI\n"
         "în sfârșit ai venit. scrie-mi ca unui prieten.\n\n"
@@ -108,14 +115,9 @@ async def on_status(message: Message, container: Container) -> None:
     if owner:
         lines.append("• (owner — totul nelimitat)")
     else:
-        row = await db.get_billing(user_id)
-        until = (row or {}).get("premium_until")
-        if until and tier in ("premium", "super"):
-            try:
-                exp = datetime.fromisoformat(until).astimezone(tz)
-                lines.append(f"• expiră: {exp.strftime('%d.%m.%Y')}")
-            except (ValueError, TypeError):
-                pass
+        _, until = await billing.subscription(user_id)
+        if until:
+            lines.append(f"• expiră: {until.astimezone(tz).strftime('%d.%m.%Y %H:%M')}")
 
     if tier == "super" or owner:
         sfw_limit = settings.super_sfw_daily_limit
@@ -127,6 +129,9 @@ async def on_status(message: Message, container: Container) -> None:
 
     if tier == "super" or owner:
         lines.append(f"• poze speciale azi: {nsfw_used}/{settings.super_nsfw_daily_limit}")
+        lines.append(f"• poze speciale în rezervă: {credits}")
+    elif credits > 0:
+        # Credits (e.g. referral rewards) also work without Super.
         lines.append(f"• poze speciale în rezervă: {credits}")
     else:
         lines.append("• poze speciale: doar Super Premium 🔥")

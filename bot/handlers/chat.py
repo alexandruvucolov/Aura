@@ -6,6 +6,8 @@ import asyncio
 import logging
 import os
 import random
+import re
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -42,6 +44,8 @@ DEBOUNCE_MAX = 4.0
 TYPING_CHAR_SECONDS = 0.05
 TYPING_MAX_SECONDS = 4.0
 TYPING_MIN_SECONDS = 0.4
+
+_UPLOAD_KEY_RE = re.compile(r"[0-9a-f]{12}")
 
 
 async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
@@ -99,104 +103,193 @@ async def _save_and_send(
     return image_id
 
 
-async def _handle_undress(container: Container, user_id: int, image_bytes: bytes) -> None:
-    """Generate a nude version of an uploaded photo (img2img) and send it."""
-    access = await container.billing.check(user_id, "nsfw")
+GENERATION_FAILED = "ups, nu am reușit să fac poza. încearcă din nou 😔"
+
+
+async def _generate_billed(
+    container: Container,
+    user_id: int,
+    kind: str,
+    generate: Callable[[], Awaitable[bytes | None]],
+    *,
+    save_kind: str,
+    prompt: str | None,
+    context: str | None,
+    with_buttons: bool = True,
+) -> None:
+    """Reserve the user's allowance, generate, deliver — refund on any failure.
+
+    The slot/credit is booked *before* the slow (paid) generation so parallel
+    requests can't overspend, and released if nothing reaches the user.
+    """
+    billing = container.billing
+    access = await billing.reserve(user_id, kind)
     if not access.allowed:
         await container.bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
         return
+    delivered = False
+    try:
+        image = await generate()
+        if image is None:
+            await container.bot.send_message(user_id, GENERATION_FAILED)
+            return
+        await _save_and_send(
+            container, user_id, image, save_kind, prompt, context, with_buttons=with_buttons
+        )
+        delivered = True
+    except Exception:
+        logger.exception("%s generation/delivery failed for user %s", save_kind, user_id)
+    finally:
+        if not delivered:
+            await billing.release(user_id, kind, access)
+
+
+async def _handle_undress(container: Container, user_id: int, image_bytes: bytes) -> None:
+    """Generate a nude version of an uploaded photo (img2img) and send it."""
     prompt = (
         f"nude photograph of {SELFIE_APPEARANCE_BASE}, "
         "same pose, angle and background as the uploaded photo, "
         "completely naked, fully nude, full body, detailed hands, detailed feet, "
         "photorealistic, sharp focus"
     )
-    image = await media.generate_undress(image_bytes, prompt)
-    if image is None:
-        await container.bot.send_message(user_id, "ups, nu am reușit să fac poza. încearcă din nou 😔")
-        return
-    await container.billing.commit(user_id, "nsfw", access)
-    await _save_and_send(container, user_id, image, "undress", prompt, None, with_buttons=False)
+    await _generate_billed(
+        container, user_id, "nsfw",
+        lambda: media.generate_undress(image_bytes, prompt),
+        save_kind="undress", prompt=prompt, context=None, with_buttons=False,
+    )
+
+
+async def _generate_selfie(container: Container, user_id: int, combined: str, nsfw: bool) -> None:
+    prompt = build_selfie_prompt(combined, nsfw=nsfw)
+    kind = "nsfw" if nsfw else "sfw"
+    await _generate_billed(
+        container, user_id, kind,
+        lambda: media.generate_selfie(prompt, use_nsfw_lora=nsfw),
+        save_kind=kind, prompt=prompt, context=combined,
+    )
 
 
 async def _regenerate(callback: CallbackQuery, container: Container, *, same_prompt: bool) -> None:
-    """Re-generate an image from its stored record (regenerate / different pose)."""
+    """Re-generate an image from its stored record (regenerate / different pose).
+
+    Billed exactly like a fresh request — otherwise the buttons would be an
+    unlimited free (and expensive) generation loophole.
+    """
     user_id = callback.from_user.id
     try:
         image_id = int(callback.data.split(":", 1)[1])
     except (ValueError, IndexError):
         return
     row = await container.db.get_image(image_id)
-    if not row or row["user_id"] != user_id:
-        await callback.message.answer("nu am găsit poza.")
+    if not row or row["user_id"] != user_id or row["kind"] not in ("sfw", "nsfw"):
+        await container.bot.send_message(user_id, "nu am găsit poza.")
         return
     kind = row["kind"]
+    nsfw = kind == "nsfw"
     if same_prompt and row["prompt"]:
         prompt = row["prompt"]
     else:
-        prompt = build_selfie_prompt(row["context"] or "", nsfw=(kind == "nsfw"))
-    image = await media.generate_selfie(prompt, use_nsfw_lora=(kind == "nsfw"))
-    if image is None:
-        await callback.message.answer("ups, nu am reușit. încearcă din nou 😔")
-        return
-    await _save_and_send(container, user_id, image, kind, prompt, row["context"])
+        prompt = build_selfie_prompt(row["context"] or "", nsfw=nsfw)
+    await _generate_billed(
+        container, user_id, kind,
+        lambda: media.generate_selfie(prompt, use_nsfw_lora=nsfw),
+        save_kind=kind, prompt=prompt, context=row["context"],
+    )
 
 
-# Users currently generating an image — debounces repeated button taps so each
-# tap doesn't queue another (paid) RunPod job.
+ALREADY_GENERATING = "deja generez, așteaptă puțin 😅"
+
+# Users currently generating an image — so repeated taps / requests don't
+# queue more (paid) RunPod / FAL jobs in parallel.
 _generating: set[int] = set()
+# Strong refs to fire-and-forget tasks (asyncio only keeps weak references,
+# so an unreferenced task can be garbage-collected mid-flight).
+_background: set[asyncio.Task] = set()
+
+
+def _spawn(coro: Awaitable) -> asyncio.Task:
+    task = asyncio.ensure_future(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
+
+
+async def _run_exclusive(user_id: int, factory: Callable[[], Awaitable[None]]) -> bool:
+    """Run ``factory()`` unless the user already has a generation in flight.
+
+    Takes a factory (not a coroutine object) so nothing is created — and left
+    un-awaited — when the request is rejected. Returns False if rejected.
+    """
+    if user_id in _generating:
+        return False
+    _generating.add(user_id)
+    try:
+        await factory()
+    except Exception:
+        logger.exception("Image generation failed for user %s", user_id)
+    finally:
+        _generating.discard(user_id)
+    return True
 
 
 async def _generate_guarded(
     callback: CallbackQuery,
-    container: Container,
-    coro,
+    factory: Callable[[], Awaitable[None]],
     start_text: str | None = None,
 ) -> None:
-    """Run an image generation, ignoring taps while one is already in flight."""
+    """Callback-button wrapper around :func:`_run_exclusive`."""
     user_id = callback.from_user.id
     if user_id in _generating:
-        await callback.answer("deja generez, așteaptă puțin 😅", show_alert=True)
+        await callback.answer(ALREADY_GENERATING, show_alert=True)
         return
-    _generating.add(user_id)
     if start_text:
         await callback.answer(start_text)
     else:
         await callback.answer()
-    try:
-        await coro
-    finally:
-        _generating.discard(user_id)
+    await _run_exclusive(user_id, factory)
 
 
 class Debouncer:
-    """Buffer rapid-fire messages per user and respond once they pause."""
+    """Buffer rapid-fire messages per user and respond once they pause.
+
+    Only the *waiting* phase is cancellable: once a reply has started it runs
+    to completion (previously a new message cancelled an in-progress reply —
+    losing the text and any paid image being generated). Replies for the same
+    user are serialised by a per-user lock.
+    """
 
     def __init__(self, container: Container) -> None:
         self.container = container
         self._buffers: dict[int, list[str]] = {}
-        self._tasks: dict[int, asyncio.Task] = {}
+        self._timers: dict[int, asyncio.Task] = {}
+        self._locks: dict[int, asyncio.Lock] = {}
 
     async def enqueue(self, user_id: int, text: str) -> None:
         self._buffers.setdefault(user_id, []).append(text)
-        existing = self._tasks.get(user_id)
-        if existing and not existing.done():
-            existing.cancel()
+        timer = self._timers.get(user_id)
+        if timer and not timer.done():
+            timer.cancel()
         delay = random.uniform(DEBOUNCE_MIN, DEBOUNCE_MAX)
-        self._tasks[user_id] = asyncio.create_task(self._process_after(user_id, delay))
+        self._timers[user_id] = asyncio.create_task(self._process_after(user_id, delay))
 
     async def _process_after(self, user_id: int, delay: float) -> None:
         try:
             await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
-        texts = self._buffers.pop(user_id, [])
-        if not texts:
-            return
-        try:
-            await self._respond(user_id, texts)
-        except Exception:
-            logger.exception("Failed to respond to user %s", user_id)
+        # Debounce window is over: leave the cancellable slot so messages that
+        # arrive during the reply start a new timer instead of cancelling us.
+        if self._timers.get(user_id) is asyncio.current_task():
+            del self._timers[user_id]
+        lock = self._locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            texts = self._buffers.pop(user_id, [])
+            if not texts:
+                return
+            try:
+                await self._respond(user_id, texts)
+            except Exception:
+                logger.exception("Failed to respond to user %s", user_id)
 
     async def _respond(self, user_id: int, texts: list[str]) -> None:
         container = self.container
@@ -205,6 +298,13 @@ class Debouncer:
         combined = "\n".join(texts)
         should_selfie = _should_selfie(combined)
         should_voice = _should_voice(combined)
+        # Natural-language media requests the keyword list misses ("I'd like to
+        # hear your voice", "show me what you look like"). Only asked when the
+        # cheap keyword check didn't already match — NSFW is never inferred.
+        if container.settings.intent_detection and not (should_selfie or should_voice):
+            intent = await llm.detect_intent(combined)
+            should_selfie = bool(intent.get("selfie"))
+            should_voice = bool(intent.get("voice"))
         nsfw_request = should_selfie and _is_nsfw_request(
             combined, container.settings.nsfw_trigger
         )
@@ -255,15 +355,21 @@ class Debouncer:
         # 2) Then send optional media (selfie / voice) as follow-ups.
         if should_selfie:
             kind = "nsfw" if nsfw_request else "sfw"
-            access = await container.billing.check(user_id, kind)
-            if not access.allowed:
-                await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
+            if user_id in _generating:
+                await bot.send_message(user_id, ALREADY_GENERATING)
             else:
-                prompt = build_selfie_prompt(combined, nsfw=nsfw_request)
-                image = await media.generate_selfie(prompt, use_nsfw_lora=nsfw_request)
-                if image is not None:
-                    await _save_and_send(container, user_id, image, kind, prompt, combined)
-                    await container.billing.commit(user_id, kind, access)
+                # Quick read-only check so the paywall shows immediately; the
+                # authoritative atomic reserve happens inside the job.
+                access = await container.billing.check(user_id, kind)
+                if not access.allowed:
+                    await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
+                else:
+                    # Generation can take minutes (RunPod cold start) — run it
+                    # in the background so the chat keeps flowing meanwhile.
+                    _spawn(_run_exclusive(
+                        user_id,
+                        lambda: _generate_selfie(container, user_id, combined, nsfw_request),
+                    ))
 
         if should_voice:
             access = await container.billing.check(user_id, "voice")
@@ -281,7 +387,6 @@ class Debouncer:
                     else:
                         await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
                     await db.add_message(user_id, "assistant", voice_text)
-                    await container.billing.commit(user_id, "voice", access)
                     logger.info("VOICE handler: sent OK")
                 else:
                     # TTS failed → fall back to text so the user still gets an answer.
@@ -354,7 +459,8 @@ async def on_photo(message: Message, container: Container) -> None:
         return
 
     if _undress_trigger(caption, container.settings.undress_trigger):
-        await _handle_undress(container, user_id, data)
+        if not await _run_exclusive(user_id, lambda: _handle_undress(container, user_id, data)):
+            await message.answer(ALREADY_GENERATING)
         return
 
     if await container.billing.is_age_verified(user_id):
@@ -385,7 +491,6 @@ async def on_voice(message: Message, container: Container) -> None:
     if not text:
         await message.answer("nu am auzit bine, scrie-mi te rog 😅")
         return
-    await message.answer(f"am auzit: {text}")
     now = datetime.now(ZoneInfo(container.settings.timezone))
     await container.db.record_user_message(user_id, text, now.isoformat())
     if container.debouncer is None:
@@ -397,6 +502,11 @@ async def on_voice(message: Message, container: Container) -> None:
 async def on_undress_callback(callback: CallbackQuery, container: Container) -> None:
     user_id = callback.from_user.id
     key = callback.data.split(":", 1)[1]
+    # The key is attacker-controllable callback data — only accept our own
+    # hex ids so it can't be used for path traversal.
+    if not _UPLOAD_KEY_RE.fullmatch(key):
+        await callback.answer()
+        return
     path = images.image_path(container.settings, f"{user_id}/uploads/{key}.jpg")
     if not os.path.exists(path):
         await callback.answer("poza a expirat, trimite-o din nou 😅", show_alert=True)
@@ -404,14 +514,14 @@ async def on_undress_callback(callback: CallbackQuery, container: Container) -> 
     with open(path, "rb") as f:
         data = f.read()
     await _generate_guarded(
-        callback, container, _handle_undress(container, user_id, data), start_text="generez poza... 🔞"
+        callback, lambda: _handle_undress(container, user_id, data), start_text="generez poza... 🔞"
     )
 
 
 @router.callback_query(F.data.startswith("regen:"))
 async def on_regen_callback(callback: CallbackQuery, container: Container) -> None:
     await _generate_guarded(
-        callback, container, _regenerate(callback, container, same_prompt=True),
+        callback, lambda: _regenerate(callback, container, same_prompt=True),
         start_text="generez din nou...",
     )
 
@@ -419,6 +529,6 @@ async def on_regen_callback(callback: CallbackQuery, container: Container) -> No
 @router.callback_query(F.data.startswith("pose:"))
 async def on_pose_callback(callback: CallbackQuery, container: Container) -> None:
     await _generate_guarded(
-        callback, container, _regenerate(callback, container, same_prompt=False),
+        callback, lambda: _regenerate(callback, container, same_prompt=False),
         start_text="generez altă poză...",
     )

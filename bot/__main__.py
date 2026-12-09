@@ -32,6 +32,7 @@ async def set_default_commands(bot: Bot) -> None:
             BotCommand(command="referral", description="Invită prieteni 💎"),
             BotCommand(command="reset", description="Șterge istoricul recent"),
             BotCommand(command="memory", description="Ce își amintește Aura"),
+            BotCommand(command="paysupport", description="Ajutor plăți 💳"),
         ]
     )
 
@@ -54,8 +55,11 @@ async def main() -> None:
     scheduler = CheckinScheduler(container)
 
     dp = Dispatcher()
-    dp.message.middleware(ContainerMiddleware(container))
-    dp.callback_query.middleware(ContainerMiddleware(container))
+    container_mw = ContainerMiddleware(container)
+    dp.message.middleware(container_mw)
+    dp.callback_query.middleware(container_mw)
+    # Needed by the pre-checkout validator (price / payload / age checks).
+    dp.pre_checkout_query.middleware(container_mw)
     dp.include_router(commands.router)
     dp.include_router(payments.router)
     dp.include_router(chat.router)
@@ -78,6 +82,13 @@ async def main() -> None:
                 logger.info("Mini App menu button set")
             except Exception:
                 logger.exception("Failed to set Mini App menu button")
+        try:
+            # Turn OFF Telegram's privacy mode so the bot receives normal
+            # messages and voice notes (the chat itself stays private 1:1).
+            await bot.set_my_default_administrator_rights(rights=None, for_channels=False)
+            logger.info("Privacy mode disabled")
+        except Exception:
+            logger.exception("Failed to disable privacy mode")
         scheduler.start()
         logger.info("Aura is up and running")
 
@@ -88,8 +99,15 @@ async def main() -> None:
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
 
-    await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot, handle_signals=False)
+    # Do NOT drop pending updates: while the bot was down, Telegram may have
+    # queued `successful_payment` messages — dropping them means users pay
+    # and never receive what they bought.
+    await bot.delete_webhook(drop_pending_updates=False)
+    await dp.start_polling(
+        bot,
+        handle_signals=False,
+        allowed_updates=dp.resolve_used_update_types(),
+    )
 
 
 def run() -> None:

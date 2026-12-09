@@ -13,7 +13,6 @@ import logging
 import os
 import random
 import shutil
-import subprocess
 import tempfile
 
 import httpx
@@ -26,27 +25,93 @@ ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech"
 
 REFERENCE_PATH = "/tmp/aura_reference.jpg"
 
+RUNPOD_API = "https://api.runpod.ai/v2"
+RUNPOD_POLL_SECONDS = 10
+RUNPOD_MAX_POLL_ERRORS = 5  # consecutive transient status-poll failures tolerated
+
+# URL whose image is currently in REFERENCE_PATH (downloaded by this process).
+_reference_loaded_from: str | None = None
+_reference_lock = asyncio.Lock()
+
 
 async def ensure_reference_image() -> None:
     """Download the fixed reference face (Aura's face) to REFERENCE_PATH.
 
-    Always overwrites from REFERENCE_IMAGE_URL so a stale local file (e.g. an old
-    user upload) can never leak into a face swap — the face is always the one
-    configured in the environment.
+    Downloaded once per process (and again if the URL changes or the file
+    disappears) instead of on every generation. A file left over from an
+    earlier run is never trusted — the face is always the one configured in
+    REFERENCE_IMAGE_URL.
     """
+    global _reference_loaded_from
     url = get_settings().reference_image_url
     if not url:
         logger.warning("No REFERENCE_IMAGE_URL configured; face swap will be skipped")
         return
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.get(url)
-            response.raise_for_status()
+    async with _reference_lock:
+        if _reference_loaded_from == url and os.path.exists(REFERENCE_PATH):
+            return
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.get(url)
+                response.raise_for_status()
             with open(REFERENCE_PATH, "wb") as f:
                 f.write(response.content)
-        logger.info("Downloaded reference face image (%d bytes)", len(response.content))
+            _reference_loaded_from = url
+            logger.info("Downloaded reference face image (%d bytes)", len(response.content))
+        except Exception:
+            logger.exception("Failed to download reference face image")
+
+
+async def _runpod_run(payload: dict, label: str, max_polls: int = 180) -> bytes | None:
+    """Submit a job to the RunPod serverless endpoint and wait for the image.
+
+    Tolerates a few transient status-poll errors (one network blip no longer
+    throws away a paid job) and cancels the job on timeout so it stops billing.
+    """
+    settings = get_settings()
+    endpoint = settings.runpod_serverless_endpoint
+    headers = {"Authorization": "Bearer " + (settings.runpod_api_key or ""), "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(f"{RUNPOD_API}/{endpoint}/run", json=payload, headers=headers)
+            r.raise_for_status()
+            job_id = r.json().get("id")
+            if not job_id:
+                logger.error("%s: RunPod returned no job id: %s", label, r.text[:300])
+                return None
+            errors = 0
+            for _ in range(max_polls):
+                await asyncio.sleep(RUNPOD_POLL_SECONDS)
+                try:
+                    s = await client.get(f"{RUNPOD_API}/{endpoint}/status/{job_id}", headers=headers)
+                    s.raise_for_status()
+                    d = s.json()
+                    errors = 0
+                except Exception:
+                    errors += 1
+                    logger.warning("%s: status poll failed (%d/%d)", label, errors, RUNPOD_MAX_POLL_ERRORS)
+                    if errors >= RUNPOD_MAX_POLL_ERRORS:
+                        raise
+                    continue
+                status = d.get("status")
+                if status not in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
+                    continue
+                if status != "COMPLETED":
+                    logger.error("%s failed: %s", label, str(d)[:500])
+                    return None
+                images = (d.get("output") or {}).get("images") or []
+                if not images or not images[0].get("data"):
+                    logger.error("%s returned no images: %s", label, str(d)[:300])
+                    return None
+                return base64.b64decode(images[0]["data"])
+            logger.error("%s timed out — cancelling job %s", label, job_id)
+            try:
+                await client.post(f"{RUNPOD_API}/{endpoint}/cancel/{job_id}", headers=headers)
+            except Exception:
+                logger.warning("%s: failed to cancel job %s", label, job_id)
     except Exception:
-        logger.exception("Failed to download reference face image")
+        logger.exception("%s failed", label)
+    return None
 
 
 async def synthesize_voice(text: str) -> tuple[bytes, str] | None:
@@ -310,8 +375,6 @@ async def generate_comfyui_serverless(
     settings = get_settings()
     if not settings.runpod_serverless_endpoint or not settings.runpod_api_key:
         return None
-    endpoint = settings.runpod_serverless_endpoint
-    headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
     neg = "bad-hands-5, deformed, bad anatomy, extra limbs, extra fingers, missing fingers, fused fingers, deformed hands, bad hands, deformed feet, bad feet, missing feet, disfigured, cartoon, anime, 3d render, blurry, low quality, worst quality, clothed, wearing clothes, bra, underwear, bikini, pasties, censored, mosaic, close-up, cropped, face closeup, headshot, legs cut off, body part closeup, out of frame, border, edge"
 
     await ensure_reference_image()
@@ -348,33 +411,7 @@ async def generate_comfyui_serverless(
 
     async def run_once(ckpt_name: str) -> bytes | None:
         payload = {"input": {"workflow": build_workflow(ckpt_name), "images": images_input}}
-        try:
-            async with httpx.AsyncClient(timeout=60) as client:
-                r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
-                r.raise_for_status()
-                job_id = r.json().get("id")
-            if not job_id:
-                return None
-            async with httpx.AsyncClient(timeout=60) as client:
-                for _ in range(150):  # up to ~25 min
-                    await asyncio.sleep(10)
-                    s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
-                    s.raise_for_status()
-                    d = s.json()
-                    status = d.get("status")
-                    if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
-                        if status != "COMPLETED":
-                            logger.error("serverless generation failed: %s", str(d)[:500])
-                            return None
-                        images = (d.get("output") or {}).get("images") or []
-                        if not images:
-                            logger.error("serverless returned no images: %s", str(d)[:300])
-                            return None
-                        return base64.b64decode(images[0].get("data", ""))
-        except Exception:
-            logger.exception("serverless generation failed with checkpoint %s", ckpt_name)
-            return None
-        return None
+        return await _runpod_run(payload, f"serverless SDXL ({ckpt_name})", max_polls=150)
 
     checkpoints = [settings.nsfw_checkpoint]
     if settings.nsfw_checkpoint_fallback and settings.nsfw_checkpoint_fallback != settings.nsfw_checkpoint:
@@ -495,8 +532,6 @@ async def generate_flux_serverless(
     settings = get_settings()
     if not settings.runpod_serverless_endpoint or not settings.runpod_api_key:
         return None
-    endpoint = settings.runpod_serverless_endpoint
-    headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
 
     await ensure_reference_image()
 
@@ -521,34 +556,7 @@ async def generate_flux_serverless(
     }
 
     payload = {"input": {"workflow": workflow, "images": images_input}}
-
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
-            r.raise_for_status()
-            job_id = r.json().get("id")
-        if not job_id:
-            return None
-        async with httpx.AsyncClient(timeout=60) as client:
-            for _ in range(180):  # up to ~30 min
-                await asyncio.sleep(10)
-                s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
-                s.raise_for_status()
-                d = s.json()
-                status = d.get("status")
-                if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
-                    if status != "COMPLETED":
-                        logger.error("flux generation failed: %s", str(d)[:500])
-                        return None
-                    images = (d.get("output") or {}).get("images") or []
-                    if not images:
-                        logger.error("flux returned no images: %s", str(d)[:300])
-                        return None
-                    return base64.b64decode(images[0].get("data", ""))
-    except Exception:
-        logger.exception("flux generation failed")
-        return None
-    return None
+    return await _runpod_run(payload, "flux generation")
 
 
 async def generate_undress(
@@ -566,8 +574,6 @@ async def generate_undress(
     settings = get_settings()
     if not settings.runpod_serverless_endpoint or not settings.runpod_api_key:
         return None
-    endpoint = settings.runpod_serverless_endpoint
-    headers = {"Authorization": "Bearer " + settings.runpod_api_key, "Content-Type": "application/json"}
 
     await ensure_reference_image()
 
@@ -595,34 +601,7 @@ async def generate_undress(
     }
 
     payload = {"input": {"workflow": workflow, "images": images_input}}
-
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(f"https://api.runpod.ai/v2/{endpoint}/run", json=payload, headers=headers)
-            r.raise_for_status()
-            job_id = r.json().get("id")
-        if not job_id:
-            return None
-        async with httpx.AsyncClient(timeout=60) as client:
-            for _ in range(180):  # up to ~30 min
-                await asyncio.sleep(10)
-                s = await client.get(f"https://api.runpod.ai/v2/{endpoint}/status/{job_id}", headers=headers)
-                s.raise_for_status()
-                d = s.json()
-                status = d.get("status")
-                if status in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
-                    if status != "COMPLETED":
-                        logger.error("undress generation failed: %s", str(d)[:500])
-                        return None
-                    images = (d.get("output") or {}).get("images") or []
-                    if not images:
-                        logger.error("undress returned no images: %s", str(d)[:300])
-                        return None
-                    return base64.b64decode(images[0].get("data", ""))
-    except Exception:
-        logger.exception("undress generation failed")
-        return None
-    return None
+    return await _runpod_run(payload, "undress generation")
 
 
 async def generate_selfie(prompt: str, use_nsfw_lora: bool = False) -> bytes | None:

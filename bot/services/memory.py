@@ -34,6 +34,8 @@ class MemoryService:
     def __init__(self, db) -> None:
         self.db = db
         self._extraction_lock = asyncio.Lock()
+        # Keep strong refs so fire-and-forget tasks aren't garbage-collected.
+        self._tasks: set[asyncio.Task] = set()
 
     async def get_context_messages(
         self, user_id: int, limit: int = SHORT_TERM_WINDOW
@@ -75,7 +77,9 @@ class MemoryService:
                 return
             await self.db.reset_extraction_counter(user_id)
         # Fire-and-forget the network call so it never blocks the reply path.
-        asyncio.create_task(self._extract_and_store(user_id))
+        task = asyncio.create_task(self._extract_and_store(user_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def _extract_and_store(self, user_id: int) -> None:
         try:

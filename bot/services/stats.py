@@ -24,6 +24,7 @@ async def build_stats_text(container: Container) -> str:
         f"(nsfw {kinds['nsfw']} / sfw {kinds['sfw']} / undress {kinds['undress']})",
         f"• invitați (referral): {s['referrals']}",
         f"• poze speciale în rezervă: {s['credits_outstanding']}",
-        f"• venit azi: {s['revenue_today']}⭐ · total: {s['revenue_total']}⭐",
+        f"• venit azi: {s['revenue_today']}⭐ ({s['payments_today']} plăți) · total: {s['revenue_total']}⭐",
+        f"• rambursări: {s['refunds_total']}",
     ]
     return "\n".join(lines)

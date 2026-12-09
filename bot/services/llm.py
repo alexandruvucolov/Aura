@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 
 from openai import AsyncOpenAI
 
 from bot.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 _client: AsyncOpenAI | None = None
 
@@ -97,6 +101,44 @@ def split_bubbles(text: str, delimiter: str = "|||") -> list[str]:
             if sub:
                 bubbles.append(sub)
     return bubbles
+
+
+async def detect_intent(text: str, *, model: str | None = None) -> dict:
+    """Classify whether a message is asking for a voice message / a photo.
+
+    Lets Aura understand natural phrasing ("I'd like to hear your voice",
+    "show me what you look like") instead of only fixed trigger phrases.
+
+    Only flags *requests for Aura to send* media — the NSFW trigger stays a
+    strict keyword check in the caller, so the model can never imply nudity.
+    Returns ``{"voice": bool, "selfie": bool}``; on any failure both are False.
+    """
+    settings = get_settings()
+    system = (
+        "You classify the user's LATEST message (Romanian or English). "
+        "Answer ONLY with JSON, no other text: {\"voice\": true|false, \"selfie\": true|false}.\n"
+        "\"voice\": the user wants Aura to SEND them a voice message or hear her voice.\n"
+        "\"selfie\": the user wants Aura to SEND them a photo/selfie of herself.\n"
+        "Set both false if the message is normal conversation, a question, or anything else."
+    )
+    try:
+        response = await get_client().chat.completions.create(
+            model=model or settings.summary_model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
+            temperature=0.0,
+            max_tokens=50,
+        )
+        content = (response.choices[0].message.content or "").strip()
+        # Tolerate code fences / stray text around the JSON.
+        match = re.search(r"\{.*\}", content, re.DOTALL)
+        data = json.loads(match.group(0) if match else content)
+        return {
+            "voice": bool(data.get("voice")),
+            "selfie": bool(data.get("selfie")),
+        }
+    except Exception:
+        logger.exception("Intent detection failed")
+        return {"voice": False, "selfie": False}
 
 
 async def extract_facts(conversation: list[dict], *, model: str | None = None) -> list[str]:

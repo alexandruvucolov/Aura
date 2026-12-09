@@ -79,6 +79,9 @@ class Settings(BaseSettings):
 
     # Uncensored LLM (explicit roleplay)
     uncensored_model: str | None = None  # abliterated model used when ALLOW_UNFILTERED=true
+    # Understand natural media requests ("I'd like to hear your voice") via the
+    # LLM, in addition to the fixed trigger phrases. Gating still applies.
+    intent_detection: bool = True
 
     # Speech-to-text (incoming voice notes)
     stt_enabled: bool = True  # transcribe voice notes into text
