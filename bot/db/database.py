@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import aiosqlite
@@ -76,6 +77,23 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _dump_embedding(embedding: list[float] | None) -> str | None:
+    """Serialise an embedding vector to compact JSON (``None`` stays ``None``)."""
+    if not embedding:
+        return None
+    return json.dumps([round(float(x), 5) for x in embedding], separators=(",", ":"))
+
+
+def _load_embedding(raw: str | None) -> list[float] | None:
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return value if isinstance(value, list) and value else None
+
+
 class Database:
     """Async SQLite access layer holding a single :class:`aiosqlite.Connection`."""
 
@@ -114,9 +132,14 @@ class Database:
             ("tier", "TEXT NOT NULL DEFAULT 'free'"),
             ("premium_until", "TEXT"),
             ("created_at", "TEXT"),
+            ("language", "TEXT"),
         ):
             if name not in cols:
                 await self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+
+        # Facts: embedding vector (JSON) used for semantic recall.
+        if "embedding" not in await self._columns("facts"):
+            await self._conn.execute("ALTER TABLE facts ADD COLUMN embedding TEXT")
 
         # Payments: Telegram charge id (idempotency + refunds) and refund flag.
         cols = await self._columns("payments")
@@ -190,7 +213,7 @@ class Database:
     async def get_user(self, user_id: int) -> dict | None:
         cursor = await self.conn.execute(
             "SELECT user_id, last_interaction, checkin_cooldown_until, "
-            "messages_since_extraction FROM users WHERE user_id = ?",
+            "messages_since_extraction, language FROM users WHERE user_id = ?",
             (user_id,),
         )
         row = await cursor.fetchone()
@@ -203,6 +226,15 @@ class Database:
             "INSERT INTO users (user_id, last_interaction) VALUES (?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET last_interaction = excluded.last_interaction",
             (user_id, timestamp),
+        )
+        await self.conn.commit()
+
+    async def set_language(self, user_id: int, language: str) -> None:
+        """Remember the language this user chats in ("ro", "ru" or "en")."""
+        await self.conn.execute(
+            "INSERT INTO users (user_id, language) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET language = excluded.language",
+            (user_id, language),
         )
         await self.conn.commit()
 
@@ -228,27 +260,52 @@ class Database:
         return [row["user_id"] for row in rows]
 
     # ── long-term facts ─────────────────────────────────────────────────
-    async def add_fact(self, user_id: int, content: str, created_at: str | None = None) -> None:
+    async def add_fact(
+        self,
+        user_id: int,
+        content: str,
+        created_at: str | None = None,
+        embedding: list[float] | None = None,
+    ) -> None:
         await self.conn.execute(
-            "INSERT INTO facts (user_id, content, created_at) VALUES (?, ?, ?)",
-            (user_id, content, created_at or utc_now_iso()),
+            "INSERT INTO facts (user_id, content, created_at, embedding) VALUES (?, ?, ?, ?)",
+            (user_id, content, created_at or utc_now_iso(), _dump_embedding(embedding)),
+        )
+        await self.conn.commit()
+
+    async def set_fact_embedding(self, fact_id: int, embedding: list[float]) -> None:
+        await self.conn.execute(
+            "UPDATE facts SET embedding = ? WHERE id = ?", (_dump_embedding(embedding), fact_id)
         )
         await self.conn.commit()
 
     async def get_facts(self, user_id: int) -> list[dict]:
         cursor = await self.conn.execute(
-            "SELECT id, user_id, content, created_at FROM facts "
+            "SELECT id, user_id, content, created_at, embedding FROM facts "
             "WHERE user_id = ? ORDER BY id DESC",
             (user_id,),
         )
         rows = await cursor.fetchall()
         await cursor.close()
-        return [dict(row) for row in rows]
+        facts = []
+        for row in rows:
+            fact = dict(row)
+            fact["embedding"] = _load_embedding(fact.get("embedding"))
+            facts.append(fact)
+        return facts
 
-    async def delete_fact(self, user_id: int, fact_id: int) -> None:
-        await self.conn.execute(
+    async def delete_fact(self, user_id: int, fact_id: int) -> bool:
+        """Delete one of the user's facts. Returns False if it wasn't theirs / is gone."""
+        cursor = await self.conn.execute(
             "DELETE FROM facts WHERE user_id = ? AND id = ?", (user_id, fact_id)
         )
+        deleted = cursor.rowcount > 0
+        await cursor.close()
+        await self.conn.commit()
+        return deleted
+
+    async def clear_facts(self, user_id: int) -> None:
+        await self.conn.execute("DELETE FROM facts WHERE user_id = ?", (user_id,))
         await self.conn.commit()
 
     # ── billing / entitlements ─────────────────────────────────────────

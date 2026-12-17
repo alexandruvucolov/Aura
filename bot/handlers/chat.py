@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -41,6 +42,31 @@ TYPING_CHAR_SECONDS = 0.05
 TYPING_MAX_SECONDS = 4.0
 TYPING_MIN_SECONDS = 0.4
 
+# How an uploaded photo is handed to the chat model (see the persona prompts).
+PHOTO_NOTE = "[Photo: {description}]"
+PHOTO_USAGE_KIND = "photo_vision"
+
+# Emoji are dropped before text-to-speech so she doesn't try to read them out.
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+
+
+class Incoming(str):
+    """A buffered inbound message plus how it arrived.
+
+    ``user_text`` is what the user actually typed or said. For a photo that is
+    only the caption — the description of the picture is excluded so it can't
+    change the chat language or trigger a selfie / voice request.
+    """
+
+    user_text: str
+    via_voice: bool
+
+    def __new__(cls, text: str, *, user_text: str | None = None, via_voice: bool = False):
+        obj = super().__new__(cls, text)
+        obj.user_text = text if user_text is None else user_text
+        obj.via_voice = via_voice
+        return obj
+
 
 async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
     """Send text bubbles with human-like typing pauses and store them."""
@@ -50,6 +76,30 @@ async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
         await asyncio.sleep(pause)
         await bot.send_message(user_id, bubble)
         await db.add_message(user_id, "assistant", bubble)
+
+
+async def _send_voice(bot, db, user_id: int, text: str, language: str) -> bool:
+    """Speak ``text`` as a voice note. Returns False if nothing was sent."""
+    spoken = _EMOJI_RE.sub("", text).strip()
+    if not spoken:
+        return False
+    try:
+        audio = await media.synthesize_voice(spoken, language=language)
+        if audio is None:
+            logger.info("VOICE: synthesis unavailable for user %s", user_id)
+            return False
+        data, extension = audio
+        await bot.send_chat_action(user_id, action="record_voice")
+        if extension == "ogg":
+            await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
+        else:
+            await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
+    except Exception:
+        logger.exception("Voice reply failed for user %s", user_id)
+        return False
+    await db.add_message(user_id, "assistant", text)
+    logger.info("VOICE: sent %dB %s to user %s", len(data), extension, user_id)
+    return True
 
 
 def _paywall_keyboard() -> InlineKeyboardMarkup:
@@ -265,18 +315,33 @@ class Debouncer:
         container = self.container
         db = container.db
         bot = container.bot
+        settings = container.settings
         combined = "\n".join(texts)
-        language = await llm.detect_language(combined)
-        should_selfie = _should_selfie(combined)
-        should_voice = _should_voice(combined)
+        # What the user actually typed / said (photo descriptions excluded).
+        user_text = "\n".join(
+            part for part in (getattr(text, "user_text", text) for text in texts) if part
+        )
+        via_voice = any(getattr(text, "via_voice", False) for text in texts)
+
+        # The language sticks per user: a short "ok" doesn't flip it.
+        user_row = await db.get_user(user_id)
+        stored_language = (user_row or {}).get("language")
+        language = await llm.resolve_language(
+            user_text, stored_language, settings.default_language
+        )
+        if language != stored_language:
+            await db.set_language(user_id, language)
+
+        should_selfie = _should_selfie(user_text)
+        should_voice = _should_voice(user_text)
         # Natural-language media requests the keyword list misses ("I'd like to
         # hear your voice", "show me what you look like"). Only asked when the
         # cheap keyword check didn't already match.
-        if container.settings.intent_detection and not (should_selfie or should_voice):
-            intent = await llm.detect_intent(combined)
+        if settings.intent_detection and user_text and not (should_selfie or should_voice):
+            intent = await llm.detect_intent(user_text)
             should_selfie = bool(intent.get("selfie"))
             should_voice = bool(intent.get("voice"))
-        identity_question = any(k in combined.lower() for k in IDENTITY_KEYWORDS)
+        identity_question = any(k in user_text.lower() for k in IDENTITY_KEYWORDS)
 
         tz = ZoneInfo(container.settings.timezone)
         now = datetime.now(tz)
@@ -309,12 +374,30 @@ class Debouncer:
                 reply = pick(IDENTITY_REPLIES if identity_question else FALLBACK_REPLIES, language)
         bubbles = llm.split_bubbles(reply) or [reply]
 
-        # 1) Text reply — skipped for voice requests (the audio is the message).
+        # 1) The reply itself: a voice note when she was asked for one — or when
+        #    the user spoke to her and has voice access — otherwise text bubbles.
         voice_text = " ".join(bubbles)
-        if not should_voice:
+        voice_access = None
+        speak = False
+        if should_voice:
+            voice_access = await container.billing.check(user_id, "voice")
+            speak = voice_access.allowed
+        elif (
+            via_voice
+            and not should_selfie
+            and settings.voice_reply_to_voice
+            and len(voice_text) <= settings.voice_reply_max_chars
+        ):
+            speak = (await container.billing.check(user_id, "voice")).allowed
+        if not (speak and await _send_voice(bot, db, user_id, voice_text, language)):
+            # No voice access, or TTS failed: the user still gets the answer as text.
             await _send_bubbles(bot, db, user_id, bubbles)
+        if voice_access is not None and not voice_access.allowed:
+            await bot.send_message(
+                user_id, voice_access.message or "", reply_markup=_paywall_keyboard()
+            )
 
-        # 2) Then send optional media (selfie / voice) as follow-ups.
+        # 2) Then the optional selfie as a follow-up.
         if should_selfie:
             if user_id in _generating:
                 await bot.send_message(user_id, ALREADY_GENERATING)
@@ -328,29 +411,8 @@ class Debouncer:
                     # Generation runs in the background so the chat keeps flowing.
                     _spawn(_run_exclusive(
                         user_id,
-                        lambda: _generate_selfie(container, user_id, combined),
+                        lambda: _generate_selfie(container, user_id, user_text),
                     ))
-
-        if should_voice:
-            access = await container.billing.check(user_id, "voice")
-            if not access.allowed:
-                await _send_bubbles(bot, db, user_id, bubbles)
-                await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
-            else:
-                audio = await media.synthesize_voice(voice_text, language=language)
-                logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
-                if audio is not None:
-                    data, extension = audio
-                    await bot.send_chat_action(user_id, action="record_voice")
-                    if extension == "ogg":
-                        await bot.send_voice(user_id, BufferedInputFile(data, filename="voice.ogg"))
-                    else:
-                        await bot.send_audio(user_id, BufferedInputFile(data, filename="voice.mp3"))
-                    await db.add_message(user_id, "assistant", voice_text)
-                    logger.info("VOICE handler: sent OK")
-                else:
-                    # TTS failed → fall back to text so the user still gets an answer.
-                    await _send_bubbles(bot, db, user_id, bubbles)
 
         await db.set_last_interaction(user_id, now.isoformat())
         await container.memory.maybe_extract_facts(user_id)
@@ -399,10 +461,52 @@ async def on_message(message: Message, container: Container) -> None:
 
 @router.message(F.photo)
 async def on_photo(message: Message, container: Container) -> None:
-    """React to an uploaded photo in character (no image manipulation)."""
-    caption = message.caption or ""
-    language = await llm.detect_language(caption) if caption else "ro"
-    await message.answer(pick(PHOTO_ACK_REPLIES, language))
+    """Look at an uploaded photo and react to what is actually in it.
+
+    A vision model describes the picture; the description goes through the
+    normal chat pipeline so Aura answers in character. Capped per user per day
+    (it is a paid call); past the cap, or if vision fails, she sends a short
+    canned reaction instead.
+    """
+    user_id = message.from_user.id
+    settings = container.settings
+    db = container.db
+    caption = (message.caption or "").strip()
+    now = datetime.now(ZoneInfo(settings.timezone))
+    day = now.strftime("%Y-%m-%d")
+
+    description = None
+    if (
+        settings.vision_enabled
+        and await db.get_usage(user_id, PHOTO_USAGE_KIND, day) < settings.photo_vision_daily_limit
+    ):
+        try:
+            # ~800px is plenty for a description and keeps the upload small.
+            size = next(
+                (p for p in reversed(message.photo) if max(p.width, p.height) <= 800),
+                message.photo[-1],
+            )
+            file = await container.bot.get_file(size.file_id)
+            raw = await container.bot.download_file(file.file_path)
+            data = raw.read() if hasattr(raw, "read") else raw
+            description = await llm.describe_image(data)
+        except Exception:
+            logger.exception("Photo handler failed for user %s", user_id)
+        if description:
+            await db.increment_usage(user_id, PHOTO_USAGE_KIND, day)
+
+    if not description:
+        user = await db.get_user(user_id)
+        language = (user or {}).get("language") or settings.default_language
+        await message.answer(pick(PHOTO_ACK_REPLIES, language))
+        return
+
+    note = PHOTO_NOTE.format(description=description)
+    text = f"{note}\n{caption}" if caption else note
+    await db.record_user_message(user_id, text, now.isoformat())
+    if container.debouncer is None:
+        container.debouncer = Debouncer(container)
+    await container.debouncer.enqueue(user_id, Incoming(text, user_text=caption))
 
 
 @router.message(F.voice)
@@ -430,7 +534,8 @@ async def on_voice(message: Message, container: Container) -> None:
     await container.db.record_user_message(user_id, text, now.isoformat())
     if container.debouncer is None:
         container.debouncer = Debouncer(container)
-    await container.debouncer.enqueue(user_id, text)
+    # Marked as spoken so she can answer with a voice note of her own.
+    await container.debouncer.enqueue(user_id, Incoming(text, via_voice=True))
 
 
 @router.callback_query(F.data.startswith("regen:"))

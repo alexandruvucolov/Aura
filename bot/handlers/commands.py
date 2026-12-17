@@ -7,9 +7,16 @@ import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import (
+    CallbackQuery,
+    FSInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    WebAppInfo,
+)
 
 from bot.container import Container
 from bot.persona import PERSONA_NAME
@@ -61,7 +68,7 @@ async def on_start(message: Message, container: Container) -> None:
         "/gallery — your saved photos\n"
         "/referral — invite friends and earn rewards\n"
         "/reset — clear recent history\n"
-        "/memory — see what I remember about you"
+        "/memory — see or delete what I remember about you"
     )
     reply_markup = None
     if container.settings.miniapp_url:
@@ -79,14 +86,88 @@ async def on_reset(message: Message, container: Container) -> None:
     await message.answer("done — we're starting fresh. what's up?")
 
 
+MEMORY_EMPTY = "I don't have anything saved about you yet. let's chat 🙂"
+MEMORY_SHOWN = 30  # newest facts listed (keeps the message and keyboard small)
+MEMORY_FACT_CHARS = 120
+
+
+def _memory_view(facts: list[dict]) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Render the /memory message: a numbered list plus one delete button per fact."""
+    if not facts:
+        return MEMORY_EMPTY, None
+    shown = facts[:MEMORY_SHOWN]
+    lines = ["here's what I remember (tap a number to make me forget it):"]
+    for number, fact in enumerate(shown, start=1):
+        content = fact["content"]
+        if len(content) > MEMORY_FACT_CHARS:
+            content = content[: MEMORY_FACT_CHARS - 1] + "…"
+        lines.append(f"{number}. {content}")
+    if len(facts) > len(shown):
+        lines.append(f"…and {len(facts) - len(shown)} older ones")
+    buttons = [
+        InlineKeyboardButton(text=f"🗑 {number}", callback_data=f"mem_del:{fact['id']}")
+        for number, fact in enumerate(shown, start=1)
+    ]
+    rows = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
+    rows.append([InlineKeyboardButton(text="Forget everything", callback_data="mem_clear")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _refresh_memory(callback: CallbackQuery, container: Container) -> None:
+    """Re-render the /memory message after a change."""
+    facts = await container.db.get_facts(callback.from_user.id)
+    text, markup = _memory_view(facts)
+    try:
+        await callback.message.edit_text(text, reply_markup=markup)
+    except Exception:
+        logger.debug("memory message not refreshed", exc_info=True)
+
+
 @router.message(Command("memory"))
 async def on_memory(message: Message, container: Container) -> None:
     facts = await container.db.get_facts(message.from_user.id)
-    if not facts:
-        await message.answer("I don't have anything saved about you yet. let's chat 🙂")
+    text, markup = _memory_view(facts)
+    await message.answer(text, reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("mem_del:"))
+async def on_memory_delete(callback: CallbackQuery, container: Container) -> None:
+    try:
+        fact_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await callback.answer()
         return
-    lines = "\n".join(f"• {fact['content']}" for fact in facts)
-    await message.answer(f"here's what I remember:\n{lines}")
+    deleted = await container.db.delete_fact(callback.from_user.id, fact_id)
+    await callback.answer("forgotten" if deleted else "that one is already gone")
+    await _refresh_memory(callback, container)
+
+
+@router.callback_query(F.data == "mem_clear")
+async def on_memory_clear(callback: CallbackQuery, container: Container) -> None:
+    await callback.answer()
+    confirm = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Yes, forget everything", callback_data="mem_clear_yes")],
+            [InlineKeyboardButton(text="Keep them", callback_data="mem_keep")],
+        ]
+    )
+    try:
+        await callback.message.edit_reply_markup(reply_markup=confirm)
+    except Exception:
+        logger.debug("memory confirm keyboard not shown", exc_info=True)
+
+
+@router.callback_query(F.data == "mem_clear_yes")
+async def on_memory_clear_confirmed(callback: CallbackQuery, container: Container) -> None:
+    await container.db.clear_facts(callback.from_user.id)
+    await callback.answer("all forgotten")
+    await _refresh_memory(callback, container)
+
+
+@router.callback_query(F.data == "mem_keep")
+async def on_memory_keep(callback: CallbackQuery, container: Container) -> None:
+    await callback.answer()
+    await _refresh_memory(callback, container)
 
 
 @router.message(Command("status"))

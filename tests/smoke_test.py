@@ -287,6 +287,114 @@ async def test_intent_detection() -> None:
     llm._client = None  # restore so other tests don't reuse the fake
 
 
+async def test_sticky_language() -> None:
+    calls: list[str] = []
+    answer: list[str | None] = ["en"]
+
+    async def fake_classify(text, *, model=None):
+        calls.append(text)
+        return answer[0]
+
+    original = llm._classify_language
+    llm._classify_language = fake_classify
+    try:
+        # Short filler keeps the stored language without calling the classifier.
+        assert await llm.resolve_language("ok", "ru") == "ru"
+        assert await llm.resolve_language("haha", "ro") == "ro"
+        assert calls == []
+        # Script signals always win.
+        assert await llm.resolve_language("привет", "ro") == "ru"
+        assert await llm.resolve_language("mulțumesc", "en") == "ro"
+        # A full sentence can switch the language; a new user is classified.
+        assert await llm.resolve_language("what are you doing tonight", "ro") == "en"
+        assert await llm.resolve_language("hello", None) == "en"
+        # No text (photo without caption) or a failed detection keeps what we had.
+        assert await llm.resolve_language("", "ru") == "ru"
+        assert await llm.resolve_language("", None, "ro") == "ro"
+        answer[0] = None
+        assert await llm.resolve_language("what are you doing tonight", "ru") == "ru"
+    finally:
+        llm._classify_language = original
+
+
+def _fake_vector(text: str) -> list[float]:
+    lowered = text.lower()
+    if "dog" in lowered or "caine" in lowered:
+        return [1.0, 0.0, 0.0, 0.0]
+    if "engineer" in lowered:
+        return [0.0, 1.0, 0.0, 0.0]
+    if "hiking" in lowered:
+        return [0.0, 0.0, 1.0, 0.0]
+    if "guitar" in lowered:
+        return [0.0, 0.0, 0.0, 1.0]
+    return [0.0, 0.0, 0.0, 0.0]
+
+
+async def test_semantic_memory() -> None:
+    embed_ok = [True]
+
+    async def fake_embed(texts):
+        return [_fake_vector(text) for text in texts] if embed_ok[0] else None
+
+    async def fake_extract(history, *, model=None):
+        return ["User owns a dog called Max", "User plays the guitar"]
+
+    original_embed, original_extract = llm.embed, llm.extract_facts
+    llm.embed, llm.extract_facts = fake_embed, fake_extract
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(os.path.join(tmp, "test.db"))
+            await db.connect()
+            await db.add_fact(42, "User has a dog named Max")  # no embedding yet
+            await db.add_fact(42, "User works as a backend engineer")
+            await db.add_fact(42, "User likes hiking")
+            memory = MemoryService(db)
+
+            # A Romanian message shares no words with the English fact, yet finds it.
+            query = "ce mai face cainele tau?"
+            assert await memory.retrieve_relevant_facts(42, query, top_k=1) == [
+                "User has a dog named Max"
+            ]
+            assert all(fact["embedding"] for fact in await db.get_facts(42))  # backfilled
+
+            # Embedding API down → keyword fallback still returns facts.
+            embed_ok[0] = False
+            assert len(await memory.retrieve_relevant_facts(42, query, top_k=1)) == 1
+            embed_ok[0] = True
+
+            # A reworded duplicate is skipped; a genuinely new fact is stored.
+            await db.record_user_message(42, "hi")
+            await db.add_message(42, "assistant", "hey")
+            await memory._extract_and_store(42)
+            contents = [fact["content"] for fact in await db.get_facts(42)]
+            assert "User plays the guitar" in contents and len(contents) == 4, contents
+
+            # Deleting: only your own facts, and only once.
+            fact_id = (await db.get_facts(42))[0]["id"]
+            assert await db.delete_fact(7, fact_id) is False
+            assert await db.delete_fact(42, fact_id) is True
+            assert await db.delete_fact(42, fact_id) is False
+            await db.clear_facts(42)
+            assert await db.get_facts(42) == []
+
+            # The chat language is remembered per user.
+            await db.set_language(42, "ru")
+            assert (await db.get_user(42))["language"] == "ru"
+            await db.close()
+    finally:
+        llm.embed, llm.extract_facts = original_embed, original_extract
+
+
+def test_incoming() -> None:
+    from bot.handlers.chat import Incoming
+
+    photo = Incoming("[Photo: a cat on a sofa]\nlook at him", user_text="look at him")
+    assert photo == "[Photo: a cat on a sofa]\nlook at him"
+    assert photo.user_text == "look at him" and photo.via_voice is False
+    spoken = Incoming("hello there", via_voice=True)
+    assert spoken.user_text == "hello there" and spoken.via_voice is True
+
+
 def main() -> None:
     test_split_bubbles()
     test_persona()
@@ -300,6 +408,9 @@ def main() -> None:
     asyncio.run(test_stats_active_tiers_and_new_users())
     asyncio.run(test_debouncer_does_not_cancel_running_reply())
     asyncio.run(test_intent_detection())
+    asyncio.run(test_sticky_language())
+    asyncio.run(test_semantic_memory())
+    test_incoming()
     print("All smoke tests passed ✔")
 
 

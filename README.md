@@ -21,7 +21,14 @@ Telegram Stars.
 - **SFW selfies** — OpenAI GPT Image (`gpt-image-2/edit`) with a fixed reference
   face, so Aura always looks the same.
 - **Voice notes** — ElevenLabs or Edge TTS, converted to Ogg/Opus via `ffmpeg`.
-- **Voice input (STT)** — Aura hears your voice notes too (Whisper transcription).
+- **Voice input (STT)** — Aura hears your voice notes too (Whisper transcription),
+  and answers Premium users with a voice note of her own.
+- **Semantic memory** — remembered facts are ranked by meaning (embeddings), so they
+  are recalled in any language; users can review and delete them with `/memory`.
+- **Sticky language** — the chat language is stored per user, so a short "ok" never
+  flips it.
+- **Photo understanding** — Aura looks at the photos users send (vision model) and
+  reacts to what is in them.
 - **Image gallery & regenerate** — every photo is saved; regenerate or change pose with one tap.
 - **Referrals** — share your invite link (`t.me/…?start=ref_…`) and earn rewards.
 - **Mini App** — a Telegram WebApp for profile, pricing and gallery.
@@ -160,6 +167,19 @@ Aura/
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | — | ElevenLabs voice notes (Romanian voice) |
 | `ELEVENLABS_VOICE_ID_RU` / `ELEVENLABS_VOICE_ID_EN` | — | ElevenLabs voices for Russian / English |
 | `DEFAULT_LANGUAGE` | `ro` | Fallback language when detection fails |
+| `LANGUAGE_MODEL` | `openai/gpt-4o-mini` | Model that classifies the message language |
+| `VOICE_REPLY_TO_VOICE` | `true` | Answer a voice note with a voice note (voice access required) |
+| `VOICE_REPLY_MAX_CHARS` | `500` | Longer replies are sent as text instead |
+
+### Memory and vision
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MEMORY_EMBEDDINGS` | `true` | Rank facts by meaning; `false` = keyword overlap only |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `openai/text-embedding-3-small` / `256` | Embedding model used for fact recall |
+| `VISION_ENABLED` | `true` | Let Aura look at photos users send |
+| `VISION_MODEL` | `openai/gpt-4o-mini` | Vision model that describes the photo |
+| `PHOTO_VISION_DAILY_LIMIT` | `20` | Photos she looks at per user per day |
 
 ### SFW selfies (FAL / GPT Image)
 

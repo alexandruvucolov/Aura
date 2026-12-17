@@ -51,6 +51,24 @@ class Settings(BaseSettings):
     # Language routing: "ro" (Romanian) is the default; Russian speakers get
     # Russian, and everything else falls back to English.
     default_language: str = "ro"
+    # Model that classifies the message language. Kept separate from
+    # SUMMARY_MODEL: small creative models misread Romanian typed without diacritics.
+    language_model: str = "openai/gpt-4o-mini"
+
+    # Long-term memory (semantic fact recall)
+    memory_embeddings: bool = True  # rank facts by meaning; False = keyword overlap only
+    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_dimensions: int = 256
+    fact_duplicate_similarity: float = 0.85  # skip new facts this close to a stored one
+
+    # Photo understanding (vision)
+    vision_enabled: bool = True
+    vision_model: str = "openai/gpt-4o-mini"
+    photo_vision_daily_limit: int = 20  # photos Aura looks at per user per day
+
+    # Answer a voice note with a voice note (users with voice access only)
+    voice_reply_to_voice: bool = True
+    voice_reply_max_chars: int = 500  # longer replies are sent as text
 
     # FAL image generation (selfies)
     fal_model: str = "openai/gpt-image-2"

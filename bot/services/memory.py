@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timezone
 
+from bot.config import get_settings
 from bot.services import llm
 
 logger = logging.getLogger(__name__)
@@ -19,6 +21,22 @@ logger = logging.getLogger(__name__)
 FACT_EXTRACTION_EVERY = 10
 SHORT_TERM_WINDOW = 30
 EXTRACTION_CONTEXT = 20
+
+
+# Very short messages ("ok", "haha") embed as noise — they score about as high
+# against every fact as a real match does — so they are not ranked by meaning.
+MIN_QUERY_CHARS = 12
+# Facts saved before embeddings existed are embedded lazily, this many per reply.
+BACKFILL_BATCH = 200
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
 
 
 def _score_fact(fact: str, query: str) -> float:
@@ -56,15 +74,45 @@ class MemoryService:
     async def retrieve_relevant_facts(
         self, user_id: int, query: str, top_k: int = 5
     ) -> list[str]:
-        facts = await self.db.get_facts(user_id)
+        """Return the ``top_k`` facts most relevant to ``query``.
+
+        Facts are ranked by meaning (embeddings), so a Romanian or Russian
+        message still finds a fact stored in English. With only a handful of
+        facts, a very short message, or the embedding API down, it falls back
+        to keyword overlap with the newest facts first.
+        """
+        facts = await self.db.get_facts(user_id)  # newest first
         if not facts:
             return []
-        scored = [
-            (fact["content"], _score_fact(fact["content"], query)) for fact in facts
-        ]
-        scored = [item for item in scored if item[1] > 0]
-        scored.sort(key=lambda item: item[1], reverse=True)
-        return [content for content, _ in scored[:top_k]]
+        settings = get_settings()
+        if (
+            settings.memory_embeddings
+            and len(facts) > top_k
+            and len(query.strip()) >= MIN_QUERY_CHARS
+        ):
+            ranked = await self._rank_by_meaning(facts, query)
+            if ranked is not None:
+                return [fact["content"] for fact in ranked[:top_k]]
+        # sorted() is stable, so ties keep the newest-first order.
+        ranked = sorted(facts, key=lambda fact: _score_fact(fact["content"], query), reverse=True)
+        return [fact["content"] for fact in ranked[:top_k]]
+
+    async def _rank_by_meaning(self, facts: list[dict], query: str) -> list[dict] | None:
+        """Sort facts by embedding similarity to ``query`` (``None`` if unavailable)."""
+        missing = [fact for fact in facts if not fact.get("embedding")][:BACKFILL_BATCH]
+        vectors = await llm.embed([query] + [fact["content"] for fact in missing])
+        if not vectors:
+            return None
+        query_vector = vectors[0]
+        for fact, vector in zip(missing, vectors[1:]):
+            fact["embedding"] = vector
+            await self.db.set_fact_embedding(fact["id"], vector)
+
+        def similarity(fact: dict) -> float:
+            vector = fact.get("embedding")
+            return _cosine(query_vector, vector) if vector else -1.0
+
+        return sorted(facts, key=similarity, reverse=True)
 
     async def maybe_extract_facts(self, user_id: int) -> None:
         """Kick off background fact extraction once enough messages accumulate."""
@@ -87,13 +135,34 @@ class MemoryService:
             if len(history) < 2:
                 return
             facts = await llm.extract_facts(history)
-            existing = {fact["content"].strip().lower() for fact in await self.db.get_facts(user_id)}
-            added = 0
+            existing = await self.db.get_facts(user_id)
+            known_text = {fact["content"].strip().lower() for fact in existing}
+            fresh: list[str] = []
             for fact in facts:
-                if fact.strip().lower() not in existing:
-                    await self.db.add_fact(user_id, fact)
-                    existing.add(fact.strip().lower())
-                    added += 1
+                key = fact.strip().lower()
+                if key and key not in known_text:
+                    known_text.add(key)
+                    fresh.append(fact.strip())
+            if not fresh:
+                return
+
+            settings = get_settings()
+            vectors = await llm.embed(fresh) if settings.memory_embeddings else None
+            known_vectors = [fact["embedding"] for fact in existing if fact.get("embedding")]
+            added = 0
+            for index, fact in enumerate(fresh):
+                vector = vectors[index] if vectors else None
+                # Same fact, different wording ("has a dog named Max" / "owns a dog
+                # called Max") — don't store it twice.
+                if vector is not None and any(
+                    _cosine(vector, known) >= settings.fact_duplicate_similarity
+                    for known in known_vectors
+                ):
+                    continue
+                await self.db.add_fact(user_id, fact, embedding=vector)
+                if vector is not None:
+                    known_vectors.append(vector)
+                added += 1
             if added:
                 logger.info("Stored %d new fact(s) for user %s", added, user_id)
         except Exception:  # best-effort background task

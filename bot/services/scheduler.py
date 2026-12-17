@@ -45,8 +45,11 @@ class CheckinScheduler:
             logger.exception("Failed to send daily stats")
 
     async def _detect_user_language(self, user_id: int) -> str:
-        """Detect the user's language from their most recent message."""
+        """The language the user chats in (stored, else detected from their last message)."""
         try:
+            user = await self.container.db.get_user(user_id)
+            if user and user.get("language"):
+                return user["language"]
             recent = await self.container.db.get_recent_messages(user_id, limit=10)
             user_msgs = [m["content"] for m in recent if m["role"] == "user"]
             if user_msgs:
