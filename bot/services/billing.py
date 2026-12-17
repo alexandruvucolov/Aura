@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 from bot.config import Settings
 from bot.db.database import Database
 
-PAYWALL_VOICE = "îmi place să-ți vorbesc, dar vocea mea e doar pentru cei cu Premium 😏 apasă pe buton"
-PAYWALL_SFW = "mai multe selfie-uri? fă upgrade la Premium și îți trimit câte vrei 💕"
+PAYWALL_VOICE = "I love talking to you, but my voice is only for Premium users 😏 tap the button"
+PAYWALL_SFW = "want more selfies? upgrade to Premium and I'll send you as many as you want 💕"
 
 
 TIER_RANK = {"free": 0, "premium": 1, "super": 2}

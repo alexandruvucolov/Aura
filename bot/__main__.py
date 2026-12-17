@@ -25,14 +25,14 @@ logger = logging.getLogger(__name__)
 async def set_default_commands(bot: Bot) -> None:
     await bot.set_my_commands(
         [
-            BotCommand(command="start", description="Salut"),
-            BotCommand(command="premium", description="Abonamente & poze 💎"),
-            BotCommand(command="status", description="Status abonament 💎"),
-            BotCommand(command="gallery", description="Pozele tale 💕"),
-            BotCommand(command="referral", description="Invită prieteni 💎"),
-            BotCommand(command="reset", description="Șterge istoricul recent"),
-            BotCommand(command="memory", description="Ce își amintește Aura"),
-            BotCommand(command="paysupport", description="Ajutor plăți 💳"),
+            BotCommand(command="start", description="Hello"),
+            BotCommand(command="premium", description="Subscriptions & photos 💎"),
+            BotCommand(command="status", description="Subscription status 💎"),
+            BotCommand(command="gallery", description="Your photos 💕"),
+            BotCommand(command="referral", description="Invite friends 💎"),
+            BotCommand(command="reset", description="Clear recent history"),
+            BotCommand(command="memory", description="What Aura remembers"),
+            BotCommand(command="paysupport", description="Payment support 💳"),
         ]
     )
 
@@ -68,7 +68,7 @@ async def main() -> None:
         await set_default_commands(bot)
         try:
             await bot.set_my_description(
-                "Companion AI — chat, voce și poze. Personaj fictiv."
+                "Companion AI — chat, voice and photos. Fictional character."
             )
         except Exception:
             logger.exception("Failed to set bot description")

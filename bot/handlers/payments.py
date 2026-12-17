@@ -50,12 +50,12 @@ def get_product(payload: str, container: Container) -> Product | None:
     days = s.subscription_days
     catalog = {
         PAYLOAD_PREMIUM: Product(
-            PAYLOAD_PREMIUM, f"Aura Premium ({days} zile)",
-            f"Voce + selfie-uri pentru {days} de zile", s.premium_stars, tier="premium", days=days,
+            PAYLOAD_PREMIUM, f"Aura Premium ({days} days)",
+            f"Voice + selfies for {days} days", s.premium_stars, tier="premium", days=days,
         ),
         PAYLOAD_SUPER: Product(
-            PAYLOAD_SUPER, f"Aura Super Premium ({days} zile)",
-            f"Tot + mai multe selfie-uri pentru {days} de zile", s.super_premium_stars, tier="super", days=days,
+            PAYLOAD_SUPER, f"Aura Super Premium ({days} days)",
+            f"Everything + more selfies for {days} days", s.super_premium_stars, tier="super", days=days,
         ),
     }
     return catalog.get(payload)
@@ -65,16 +65,16 @@ def _menu_keyboard(container: Container, is_super: bool) -> InlineKeyboardMarkup
     s = container.settings
     rows: list[list[InlineKeyboardButton]] = []
     if s.miniapp_url:
-        rows.append([InlineKeyboardButton(text="Deschide Aura 💎", web_app=WebAppInfo(url=s.miniapp_url))])
+        rows.append([InlineKeyboardButton(text="Open Aura 💎", web_app=WebAppInfo(url=s.miniapp_url))])
     days = s.subscription_days
     # A Super user buying Premium would only get a pro-rated Super extension —
     # don't offer it; they renew Super instead.
     if not is_super:
         rows.append([InlineKeyboardButton(
-            text=f"Premium — {s.premium_stars}⭐ / {days} zile", callback_data="buy_premium")])
+            text=f"Premium — {s.premium_stars}⭐ / {days} days", callback_data="buy_premium")])
     rows.append([InlineKeyboardButton(
-        text=f"Super Premium — {s.super_premium_stars}⭐ / {days} zile"
-        + (" (prelungire)" if is_super else ""),
+        text=f"Super Premium — {s.super_premium_stars}⭐ / {days} days"
+        + (" (renewal)" if is_super else ""),
         callback_data="buy_super",
     )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -89,10 +89,10 @@ async def _menu_markup_for(container: Container, user_id: int) -> InlineKeyboard
 @router.message(Command("premium"))
 async def on_premium(message: Message, container: Container) -> None:
     text = (
-        "hei, vrei mai mult de la mine? 😏\n\n"
-        "• <b>Premium</b> — voce + selfie-uri (limita zilnică generoasă)\n"
-        "• <b>Super Premium</b> — tot ce e mai sus + mai multe selfie-uri zilnice\n\n"
-        "alege:"
+        "hey, do you want more from me? 😏\n\n"
+        "• <b>Premium</b> — voice + selfies (generous daily limit)\n"
+        "• <b>Super Premium</b> — everything above + more daily selfies\n\n"
+        "choose:"
     )
     await message.answer(
         text,
@@ -105,7 +105,7 @@ async def on_premium(message: Message, container: Container) -> None:
 async def on_open_premium(callback: CallbackQuery, container: Container) -> None:
     await callback.answer()
     await callback.message.answer(
-        "alege ce ți se potrivește:",
+        "choose what suits you:",
         reply_markup=await _menu_markup_for(container, callback.from_user.id),
     )
 
@@ -139,10 +139,10 @@ async def validate_pre_checkout(
     """Return an error message for the user, or ``None`` if the order is OK."""
     product = get_product(payload, container)
     if product is None:
-        return "produs necunoscut. deschide din nou /premium"
+        return "unknown product. open /premium again"
     if currency != CURRENCY or total_amount != product.stars:
         # Stale invoice (price changed since it was sent).
-        return "prețul s-a schimbat. deschide din nou /premium pentru oferta actuală"
+        return "the price has changed. open /premium again for the current offer"
     return None
 
 
@@ -155,7 +155,7 @@ async def on_pre_checkout(query: PreCheckoutQuery, container: Container) -> None
         )
     except Exception:
         logger.exception("pre-checkout validation failed")
-        error = "ceva n-a mers, încearcă din nou în câteva minute"
+        error = "something went wrong, try again in a few minutes"
     if error:
         logger.warning(
             "Rejected pre-checkout from %s (payload=%s, %s %s): %s",
@@ -212,11 +212,11 @@ async def on_successful_payment(message: Message, container: Container) -> None:
     except Exception:
         logger.exception("Failed to fulfil payment %s", payment.telegram_payment_charge_id)
         await message.answer(
-            "plata a ajuns, dar ceva n-a mers la activare 😔 scrie /paysupport și rezolv imediat"
+            "the payment arrived, but activation failed 😔 write /paysupport and I'll fix it right away"
         )
         await _notify_owner(
             container,
-            f"⚠️ plată neactivată: user {user_id}, {payment.invoice_payload}, "
+            f"⚠️ payment not activated: user {user_id}, {payment.invoice_payload}, "
             f"{payment.total_amount}⭐, charge {payment.telegram_payment_charge_id}",
         )
         return
@@ -228,11 +228,11 @@ async def on_successful_payment(message: Message, container: Container) -> None:
         until_txt = ""
         if until:
             local = until.astimezone(ZoneInfo(container.settings.timezone))
-            until_txt = " până pe " + local.strftime("%d.%m.%Y")
+            until_txt = " until " + local.strftime("%d.%m.%Y")
         if tier == "super":
-            await message.answer(f"mhm, Super Premium 🔥{until_txt} — mai multe selfie-uri zilnice")
+            await message.answer(f"mhm, Super Premium 🔥{until_txt} — more daily selfies")
         else:
-            await message.answer(f"gata, ești Premium 💕{until_txt} — cere-mi voce și selfie-uri")
+            await message.answer(f"done, you're Premium 💕{until_txt} — ask me for voice and selfies")
 
 
 
@@ -255,7 +255,7 @@ async def on_refunded_payment(message: Message, container: Container) -> None:
     refund = message.refunded_payment
     payment = await apply_refund(container, refund.telegram_payment_charge_id)
     if payment is not None:
-        await message.answer("plata a fost rambursată, iar beneficiile ei au fost retrase.")
+        await message.answer("the payment was refunded and its benefits were revoked.")
 
 
 @router.message(Command("paysupport"))
@@ -264,17 +264,17 @@ async def on_paysupport(message: Message, container: Container) -> None:
     user_id = message.from_user.id
     payments = await container.db.get_payments(user_id, limit=5)
     lines = [
-        "💳 suport plăți",
-        "dacă ai o problemă cu o plată, scrie-mi aici detaliile și te ajut cât mai repede.",
+        "💳 payment support",
+        "if you have a problem with a payment, write the details here and I'll help as fast as I can.",
     ]
     if payments:
-        lines.append("\nultimele tale plăți:")
+        lines.append("\nyour recent payments:")
         for p in payments:
-            status = " (rambursată)" if p["refunded"] else ""
+            status = " (refunded)" if p["refunded"] else ""
             lines.append(f"• {p['created_at'][:10]} — {p['payload']} — {p['stars']}⭐{status}")
     await message.answer("\n".join(lines))
     username = message.from_user.username or "-"
-    await _notify_owner(container, f"💳 /paysupport de la user {user_id} (@{username})")
+    await _notify_owner(container, f"💳 /paysupport from user {user_id} (@{username})")
 
 
 @router.message(Command("refund"))
@@ -284,22 +284,22 @@ async def on_refund(message: Message, command: CommandObject, container: Contain
         return
     parts = (command.args or "").split()
     if len(parts) != 2 or not parts[0].isdigit():
-        await message.answer("folosire: /refund <user_id> <telegram_payment_charge_id>")
+        await message.answer("usage: /refund <user_id> <telegram_payment_charge_id>")
         return
     user_id, charge_id = int(parts[0]), parts[1]
     payment = await container.db.get_payment(charge_id)
     if payment is None or payment["user_id"] != user_id:
-        await message.answer("plata nu a fost găsită pentru acest user.")
+        await message.answer("payment not found for this user.")
         return
     if payment["refunded"]:
-        await message.answer("plata e deja rambursată.")
+        await message.answer("the payment is already refunded.")
         return
     try:
         await container.bot.refund_star_payment(user_id=user_id, telegram_payment_charge_id=charge_id)
     except Exception as exc:
         logger.exception("refund_star_payment failed")
-        await message.answer(f"rambursarea a eșuat: {exc}")
+        await message.answer(f"refund failed: {exc}")
         return
     await apply_refund(container, charge_id)
-    await message.answer(f"✅ rambursat {payment['stars']}⭐ ({payment['payload']}) pentru {user_id}")
+    await message.answer(f"✅ refunded {payment['stars']}⭐ ({payment['payload']}) for {user_id}")
 

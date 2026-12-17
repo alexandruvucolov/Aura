@@ -54,7 +54,7 @@ async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
 
 def _paywall_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Vezi Premium 💎", callback_data="open_premium")]]
+        inline_keyboard=[[InlineKeyboardButton(text="View Premium 💎", callback_data="open_premium")]]
     )
 
 
@@ -63,8 +63,8 @@ def _image_buttons(image_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Regenerare", callback_data=f"regen:{image_id}"),
-                InlineKeyboardButton(text="🎭 Altă poză", callback_data=f"pose:{image_id}"),
+                InlineKeyboardButton(text="🔄 Regenerate", callback_data=f"regen:{image_id}"),
+                InlineKeyboardButton(text="🎭 New pose", callback_data=f"pose:{image_id}"),
             ]
         ]
     )
@@ -91,7 +91,7 @@ async def _save_and_send(
     return image_id
 
 
-GENERATION_FAILED = "ups, nu am reușit să fac poza. încearcă din nou 😔"
+GENERATION_FAILED = "oops, I couldn't make that photo. try again 😔"
 
 
 async def _generate_billed(
@@ -154,7 +154,7 @@ async def _regenerate(callback: CallbackQuery, container: Container, *, same_pro
         return
     row = await container.db.get_image(image_id)
     if not row or row["user_id"] != user_id or row["kind"] != "sfw":
-        await container.bot.send_message(user_id, "nu am găsit poza.")
+        await container.bot.send_message(user_id, "I couldn't find that photo.")
         return
     if same_prompt and row["prompt"]:
         prompt = row["prompt"]
@@ -167,7 +167,7 @@ async def _regenerate(callback: CallbackQuery, container: Container, *, same_pro
     )
 
 
-ALREADY_GENERATING = "deja generez, așteaptă puțin 😅"
+ALREADY_GENERATING = "I'm already generating, wait a moment 😅"
 
 # Users currently generating an image — so repeated taps / requests don't
 # queue more (paid) FAL jobs in parallel.
@@ -412,7 +412,7 @@ async def on_voice(message: Message, container: Container) -> None:
     # Whisper costs per minute — skip long notes before we even download them.
     if (message.voice.duration or 0) > container.settings.stt_max_seconds:
         await message.answer(
-            f"vocea mea e pe minute... ține-o sub {container.settings.stt_max_seconds}s 😅"
+            f"my voice is metered... keep it under {container.settings.stt_max_seconds}s 😅"
         )
         return
     try:
@@ -424,7 +424,7 @@ async def on_voice(message: Message, container: Container) -> None:
         logger.exception("STT handler failed")
         text = None
     if not text:
-        await message.answer("nu am auzit bine, scrie-mi te rog 😅")
+        await message.answer("I didn't hear that well — please write it to me 😅")
         return
     now = datetime.now(ZoneInfo(container.settings.timezone))
     await container.db.record_user_message(user_id, text, now.isoformat())
@@ -437,7 +437,7 @@ async def on_voice(message: Message, container: Container) -> None:
 async def on_regen_callback(callback: CallbackQuery, container: Container) -> None:
     await _generate_guarded(
         callback, lambda: _regenerate(callback, container, same_prompt=True),
-        start_text="generez din nou...",
+        start_text="generating again...",
     )
 
 
@@ -445,5 +445,5 @@ async def on_regen_callback(callback: CallbackQuery, container: Container) -> No
 async def on_pose_callback(callback: CallbackQuery, container: Container) -> None:
     await _generate_guarded(
         callback, lambda: _regenerate(callback, container, same_prompt=False),
-        start_text="generez altă poză...",
+        start_text="generating a new pose...",
     )

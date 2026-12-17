@@ -41,7 +41,7 @@ async def _handle_referral(message: Message, container: Container, user_id: int)
     if settings.referral_reward_days:
         await container.billing.grant(referrer_id, "premium", settings.referral_reward_days)
     try:
-        await container.bot.send_message(referrer_id, "cineva s-a înscris cu linkul tău 🎉 mulțumesc!")
+        await container.bot.send_message(referrer_id, "someone signed up with your link 🎉 thank you!")
     except Exception:
         logger.exception("Failed to notify referrer %s", referrer_id)
 
@@ -53,21 +53,21 @@ async def on_start(message: Message, container: Container) -> None:
     if await container.db.ensure_user(user_id, now):
         await _handle_referral(message, container, user_id)
     text = (
-        f"hei, sunt {PERSONA_NAME} ✨ — companionul tău AI\n"
-        "în sfârșit ai venit. scrie-mi ca unui prieten.\n\n"
-        "câteva lucruri pe care le pot face:\n"
-        "/premium — vezi abonamentele și pozele 💎\n"
-        "/status — vezi abonamentul și pozele rămase\n"
-        "/gallery — pozele tale salvate\n"
-        "/referral — invită prieteni și primești recompense\n"
-        "/reset — șterg istoricul recent\n"
-        "/memory — vezi ce îmi amintesc despre tine"
+        f"hey, I'm {PERSONA_NAME} ✨ — your AI companion\n"
+        "you're finally here. write to me like a friend.\n\n"
+        "a few things I can do:\n"
+        "/premium — see subscriptions and photos 💎\n"
+        "/status — see your subscription and remaining photos\n"
+        "/gallery — your saved photos\n"
+        "/referral — invite friends and earn rewards\n"
+        "/reset — clear recent history\n"
+        "/memory — see what I remember about you"
     )
     reply_markup = None
     if container.settings.miniapp_url:
         reply_markup = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="Deschide Aura 💎", web_app=WebAppInfo(url=container.settings.miniapp_url))]
+                [InlineKeyboardButton(text="Open Aura 💎", web_app=WebAppInfo(url=container.settings.miniapp_url))]
             ]
         )
     await message.answer(text, reply_markup=reply_markup)
@@ -76,17 +76,17 @@ async def on_start(message: Message, container: Container) -> None:
 @router.message(Command("reset"))
 async def on_reset(message: Message, container: Container) -> None:
     await container.db.clear_messages(message.from_user.id)
-    await message.answer("gata — o luăm de la capăt. ce faci?")
+    await message.answer("done — we're starting fresh. what's up?")
 
 
 @router.message(Command("memory"))
 async def on_memory(message: Message, container: Container) -> None:
     facts = await container.db.get_facts(message.from_user.id)
     if not facts:
-        await message.answer("nu am nimic salvat despre tine încă. hai să vorbim 🙂")
+        await message.answer("I don't have anything saved about you yet. let's chat 🙂")
         return
     lines = "\n".join(f"• {fact['content']}" for fact in facts)
-    await message.answer(f"uite ce îmi amintesc:\n{lines}")
+    await message.answer(f"here's what I remember:\n{lines}")
 
 
 @router.message(Command("status"))
@@ -105,15 +105,15 @@ async def on_status(message: Message, container: Container) -> None:
     sfw_used = await db.get_usage(user_id, "sfw_selfie", today)
 
     tier_labels = {"free": "Free", "premium": "Premium 💕", "super": "Super Premium 🔥"}
-    lines = ["💎 uite ce avem:"]
-    lines.append(f"• abonament: {tier_labels.get(tier, tier)}")
+    lines = ["💎 here's where we stand:"]
+    lines.append(f"• subscription: {tier_labels.get(tier, tier)}")
 
     if owner:
-        lines.append("• (owner — totul nelimitat)")
+        lines.append("• (owner — everything unlimited)")
     else:
         _, until = await billing.subscription(user_id)
         if until:
-            lines.append(f"• expiră: {until.astimezone(tz).strftime('%d.%m.%Y %H:%M')}")
+            lines.append(f"• expires: {until.astimezone(tz).strftime('%d.%m.%Y %H:%M')}")
 
     if tier == "super" or owner:
         sfw_limit = settings.super_sfw_daily_limit
@@ -121,7 +121,7 @@ async def on_status(message: Message, container: Container) -> None:
         sfw_limit = settings.premium_sfw_daily_limit
     else:
         sfw_limit = settings.sfw_free_daily_limit
-    lines.append(f"• selfie-uri azi: {sfw_used}/{sfw_limit}")
+    lines.append(f"• selfies today: {sfw_used}/{sfw_limit}")
 
     await message.answer("\n".join(lines))
 
@@ -132,7 +132,7 @@ async def on_gallery(message: Message, container: Container) -> None:
     user_id = message.from_user.id
     rows = await container.db.get_images(user_id, limit=10)
     if not rows:
-        await message.answer("încă nu ai poze salvate. cere-mi un selfie 😊")
+        await message.answer("you don't have any saved photos yet. ask me for a selfie 😊")
         return
     sent = 0
     for row in rows:
@@ -145,7 +145,7 @@ async def on_gallery(message: Message, container: Container) -> None:
         except Exception:
             logger.exception("gallery send failed for image %s", row["id"])
     if sent == 0:
-        await message.answer("n-am găsit pozele salvate 😕")
+        await message.answer("I couldn't find the saved photos 😕")
 
 
 @router.message(Command("referral"))
@@ -159,17 +159,17 @@ async def on_referral(message: Message, container: Container) -> None:
         except Exception:
             username = None
     if not username:
-        await message.answer("linkul de referință nu e disponibil momentan.")
+        await message.answer("the referral link isn't available right now.")
         return
     count = await container.db.get_referral_count(user_id)
     lines = [
-        "💎 invită-ți prietenii:",
-        f"• linkul tău: https://t.me/{username}?start=ref_{user_id}",
-        f"• prieteni invitați: {count}",
+        "💎 invite your friends:",
+        f"• your link: https://t.me/{username}?start=ref_{user_id}",
+        f"• friends invited: {count}",
     ]
     settings = container.settings
     if settings.referral_reward_days:
-        lines.append(f"• recompensă: {settings.referral_reward_days} zile Premium / invitat")
+        lines.append(f"• reward: {settings.referral_reward_days} Premium days / invite")
     await message.answer("\n".join(lines))
 
 

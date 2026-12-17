@@ -1,7 +1,7 @@
 # Aura Telegram Mini App
 
 A static Telegram Mini App (WebApp) for Aura — shows her profile, pricing and a
-gallery pointer. Opened from the bot via the "Deschide Aura 💎" button (shown when
+gallery pointer. Opened from the bot via the "Open Aura 💎" button (shown when
 `MINIAPP_URL` is set in the bot's `.env`).
 
 ## Deploy to Vercel
@@ -21,5 +21,5 @@ Set the URL in the bot's `.env` on the Oracle server:
 MINIAPP_URL=https://<your-project>.vercel.app
 ```
 
-Then restart the bot — the "Deschide Aura 💎" button appears at the top of the
+Then restart the bot — the "Open Aura 💎" button appears at the top of the
 `/premium` menu.

@@ -25,7 +25,7 @@ Notes:
 - **Voice input (STT)** — voice notes are transcribed via OpenRouter Whisper (`STT_MODEL`); `STT_ENABLED=true` toggles it. Needs `ffmpeg` (already installed).
 - **Gallery + regenerate** — generated images are saved under `media/` (gitignored) and listed via `/gallery`; every image has "🔄 Regenerare" / "🎭 Altă poză" buttons.
 - **Referrals** — `/referral` shows the invite link (`t.me/<bot>?start=ref_<id>`); reward via `REFERRAL_REWARD_DAYS`.
-- **Mini App** — `miniapp/index.html` needs HTTPS hosting (any static host, or nginx on this VM). Set `MINIAPP_URL` to enable the "Deschide Aura 💎" button.
+- **Mini App** — `miniapp/index.html` needs HTTPS hosting (any static host, or nginx on this VM). Set `MINIAPP_URL` to enable the "Open Aura 💎" button.
 
 ## Compliance notes
 - Aura is positioned as an **AI companion** — the `/start` message and the bot's profile description say so. The persona stays in character but never claims to be a real human.
