@@ -16,23 +16,19 @@ Telegram Stars.
   prompt before every reply.
 - **Time-aware persona** — Aura knows the current time and how long it's been
   since you last texted, so she reacts naturally to gaps and late-night messages.
-- **Romanian-first** — Aura lives in Iași (Europe/Bucharest timezone) and chats in
-  Romanian by default.
+- **Multilingual** — Aura chats in Romanian by default, switches to Russian for
+  Russian speakers, and answers everyone else in English (Europe/Bucharest timezone).
 - **SFW selfies** — OpenAI GPT Image (`gpt-image-2/edit`) with a fixed reference
   face, so Aura always looks the same.
-- **NSFW images** — FLUX.1-dev + SLDR NSFW LoRA + ReActor face swap, generated
-  uncensored on a RunPod serverless endpoint (SDXL fallback).
 - **Voice notes** — ElevenLabs or Edge TTS, converted to Ogg/Opus via `ffmpeg`.
 - **Voice input (STT)** — Aura hears your voice notes too (Whisper transcription).
-- **Undress / img2img** — upload a photo and get a nude version (Flux img2img + ReActor).
 - **Image gallery & regenerate** — every photo is saved; regenerate or change pose with one tap.
 - **Referrals** — share your invite link (`t.me/…?start=ref_…`) and earn rewards.
-- **Free trial** — new users get a few free NSFW images before the hard paywall.
 - **Mini App** — a Telegram WebApp for profile, pricing and gallery.
 - **Proactive check-ins** — an APScheduler job pings you after 18–36 hours of
   silence, within daytime hours, with a cooldown to avoid spam.
-- **Monetization** — Telegram Stars: Premium / Super Premium subscriptions, NSFW
-  credit packs, daily limits, and an 18+ age gate.
+- **Monetization** — Telegram Stars: Premium / Super Premium subscriptions with
+  daily selfie limits.
 
 ## Architecture
 
@@ -40,18 +36,12 @@ Telegram Stars.
 Telegram ──> aiogram bot (Oracle VM)
                  ├──> OpenRouter      (LLM chat)
                  ├──> FAL             (GPT Image — SFW selfies)
-                 ├──> RunPod          (serverless Flux — NSFW images + ReActor)
                  ├──> ElevenLabs/Edge (TTS voice notes)
                  └──> SQLite          (companion.db: messages, facts, billing, usage)
 ```
 
 - The **bot** runs as a systemd service on an Oracle Cloud VM.
-- **NSFW images** run on a RunPod **serverless** endpoint: a ComfyUI workflow
-  (FLUX.1-dev fp8 + SLDR NSFW LoRA → KSampler → ReActor face swap). Models live on
-  a RunPod network volume; the worker image is built by GitHub Actions
-  (`.github/workflows/build-worker.yml`).
-- See `RUNBOOK.md` for restart/deploy procedures and `worker/README.md` for the
-  worker details.
+- See `RUNBOOK.md` for restart/deploy procedures.
 
 ## Tech stack
 
@@ -61,7 +51,7 @@ Telegram ──> aiogram bot (Oracle VM)
 - SQLite via `aiosqlite`
 - [APScheduler](https://apscheduler.readthedocs.io) 3.x for proactive pings
 - `pydantic-settings` for typed configuration
-- `httpx` for FAL / RunPod / ElevenLabs HTTP calls
+- `httpx` for FAL / ElevenLabs HTTP calls
 - `edge-tts` / ElevenLabs for voice
 
 ## Project structure
@@ -75,11 +65,6 @@ Aura/
 ├── RUNBOOK.md                # restart / deploy runbook
 ├── tests/
 │   └── smoke_test.py         # offline sanity checks (no token / network needed)
-├── worker/                   # RunPod serverless worker (Flux NSFW pipeline)
-│   ├── Dockerfile
-│   ├── extra_model_paths.yaml
-│   ├── download_models.py
-│   └── patch_reactor.py
 └── bot/
     ├── __init__.py
     ├── __main__.py           # entry point & scheduler startup
@@ -96,7 +81,7 @@ Aura/
     │   ├── __init__.py
     │   ├── llm.py            # OpenRouter async client & response splitter
     │   ├── memory.py         # sliding window + long-term fact extraction/retrieval
-    │   ├── media.py          # TTS voice notes & image generation (Flux / GPT Image)
+    │   ├── media.py          # TTS voice notes & SFW image generation (GPT Image)
     │   ├── billing.py        # entitlement / monetization (Telegram Stars)
     │   └── scheduler.py      # proactive check-in background job
     └── db/
@@ -162,7 +147,6 @@ Aura/
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TIMEZONE` | `Europe/Bucharest` | IANA timezone |
-| `ALLOW_UNFILTERED` | `false` | `true` = discuss mature/explicit topics without refusal |
 | `CHECKIN_MIN_HOURS` / `CHECKIN_MAX_HOURS` | `18` / `36` | Inactivity window for proactive pings |
 | `CHECKIN_DAY_START` / `CHECKIN_DAY_END` | `9` / `22` | Daytime window (24h) for check-ins |
 
@@ -171,8 +155,11 @@ Aura/
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TTS_PROVIDER` | `edge` | `edge` (free) or `elevenlabs` |
-| `EDGE_VOICE` | `ro-RO-AlinaNeural` | Edge TTS voice |
-| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | — | ElevenLabs voice notes |
+| `EDGE_VOICE` | `ro-RO-AlinaNeural` | Edge TTS voice (Romanian) |
+| `EDGE_VOICE_RU` / `EDGE_VOICE_EN` | `ru-RU-SvetlanaNeural` / `en-US-JennyNeural` | Edge TTS voices for Russian / English |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | — | ElevenLabs voice notes (Romanian voice) |
+| `ELEVENLABS_VOICE_ID_RU` / `ELEVENLABS_VOICE_ID_EN` | — | ElevenLabs voices for Russian / English |
+| `DEFAULT_LANGUAGE` | `ro` | Fallback language when detection fails |
 
 ### SFW selfies (FAL / GPT Image)
 
@@ -180,16 +167,7 @@ Aura/
 | --- | --- | --- |
 | `FAL_KEY` | — | FAL API key |
 | `FAL_QUALITY` | `low` | GPT Image quality (`low`/`medium`/`high`/`auto`) |
-| `REFERENCE_IMAGE_URL` | — | Fixed face reference (GPT Image edit + RunPod face swap) |
-
-### NSFW images (RunPod serverless)
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `RUNPOD_API_KEY` | — | RunPod API key |
-| `RUNPOD_SERVERLESS_ENDPOINT` | — | Serverless endpoint id (Flux NSFW pipeline) |
-| `NSFW_TRIGGER` | `goala` | Comma-separated trigger word(s) for NSFW selfies |
-| `SELFIE_NSFW_PROMPT` | — | NSFW prompt suffix (applied only on trigger) |
+| `REFERENCE_IMAGE_URL` | — | Fixed face reference for GPT Image edit |
 
 ### Monetization (Telegram Stars)
 
@@ -198,12 +176,9 @@ Aura/
 | `OWNER_ID` | — | Telegram user id of the owner (unlimited access) |
 | `PREMIUM_STARS` | `300` | Premium (30 days) price |
 | `SUPER_PREMIUM_STARS` | `900` | Super Premium (30 days) price |
-| `NSFW_PACK_STARS` / `NSFW_PACK_SIZE` | `400` / `5` | Extra NSFW pack price / size |
-| `NSFW_EXTRA_STARS` | `80` | Single extra NSFW image price |
 | `SFW_FREE_DAILY_LIMIT` | `1` | Free-tier SFW selfies per day |
 | `PREMIUM_SFW_DAILY_LIMIT` | `3` | Premium SFW selfies per day |
 | `SUPER_SFW_DAILY_LIMIT` | `5` | Super Premium SFW selfies per day |
-| `SUPER_NSFW_DAILY_LIMIT` | `5` | Super Premium NSFW images per day |
 | `SUBSCRIPTION_DAYS` | `30` | Subscription length in days |
 
 ## How it works
@@ -231,10 +206,6 @@ Aura/
 - **SFW selfies** — triggered by *"trimite-mi o poză"* / *"cum arăți"* / *"selfie"*.
   Sent to FAL's `openai/gpt-image-2/edit` with the fixed reference face, so Aura
   always looks the same.
-- **NSFW images** — triggered when `NSFW_TRIGGER` (e.g. *"goala"*) is present.
-  Runs a ComfyUI workflow on the RunPod serverless endpoint: FLUX.1-dev fp8 +
-  SLDR NSFW LoRA → KSampler → ReActor face swap. Falls back to an SDXL workflow
-  (RealVisXL / Juggernaut) if Flux fails.
 - **Voice notes** — triggered by *"mesaj vocal"* / *"vorbește-mi"* / *"voice note"*.
   Generated with ElevenLabs or Edge TTS, converted to Ogg/Opus via `ffmpeg`.
 
@@ -242,22 +213,19 @@ All media is gated by the billing tier (see below).
 
 ### Monetization
 
-- **Free** — 1 SFW selfie/day, no voice, no NSFW.
+- **Free** — 1 SFW selfie/day, no voice.
 - **Premium** — voice + more SFW selfies/day.
-- **Super Premium** — everything + NSFW images/day (age-verified).
-- Extra NSFW credits can be bought as packs once the daily limit is exhausted.
+- **Super Premium** — voice + even more SFW selfies/day.
 
 All payments use Telegram Stars (`XTR`) via `send_invoice`.
 
-## Language model & uncensored topics
+## Language model
 
-Aura uses **DeepSeek V4.1 Flash** (`deepseek/deepseek-v4.1-flash`) for strong
-Romanian conversation. It's an aligned model, so for very explicit/adult topics
-it may still refuse despite `ALLOW_UNFILTERED=true` — the bot falls back to canned
-in-character replies so Aura never breaks character or goes silent. For fully
-uncensored roleplay, set `UNCENSORED_MODEL` to an abliterated model (e.g.
-`cognitivecomputations/dolphin-mistral-24b-venice-edition`) — the bot then routes
-chat through it whenever `ALLOW_UNFILTERED=true`.
+Aura uses **DeepSeek V4.1 Flash** (`deepseek/deepseek-v4.1-flash`). Messages are
+routed by language: Romanian stays Romanian, Russian stays Russian, and everything
+else is answered in English. If the model returns an empty or out-of-character
+reply (content filter), the bot falls back to canned in-character replies so Aura
+never breaks character or goes silent.
 
 ## Testing
 
@@ -272,9 +240,8 @@ layer, and fact relevance scoring.
 
 ## Deployment
 
-The bot runs as a systemd service on an Oracle Cloud VM; NSFW images run on a
-RunPod serverless endpoint. See **RUNBOOK.md** for the full restart/deploy
-procedure, including how to point the RunPod endpoint at a rebuilt worker image.
+The bot runs as a systemd service on an Oracle Cloud VM. See **RUNBOOK.md** for
+the full restart/deploy procedure.
 
 ## Development milestones
 
@@ -282,5 +249,5 @@ procedure, including how to point the RunPod endpoint at a rebuilt worker image.
 2. **Phase 2 — realism layer** (persona, debouncing, multi-bubble, typing) ✅
 3. **Phase 3 — long-term memory & proactive pings** ✅
 4. **Phase 4 — voice & photos** ✅
-5. **Phase 5 — monetization** (Telegram Stars subscriptions, credits, age gate) ✅
-6. **Phase 6 — NSFW image pipeline** (FLUX.1-dev + NSFW LoRA + ReActor on RunPod serverless) ✅
+5. **Phase 5 — monetization** (Telegram Stars subscriptions, daily limits, age gate) ✅
+6. **Phase 6 — SFW-only relaunch** ✅

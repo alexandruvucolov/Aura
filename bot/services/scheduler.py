@@ -44,6 +44,17 @@ class CheckinScheduler:
         except Exception:
             logger.exception("Failed to send daily stats")
 
+    async def _detect_user_language(self, user_id: int) -> str:
+        """Detect the user's language from their most recent message."""
+        try:
+            recent = await self.container.db.get_recent_messages(user_id, limit=10)
+            user_msgs = [m["content"] for m in recent if m["role"] == "user"]
+            if user_msgs:
+                return await llm.detect_language(user_msgs[-1])
+        except Exception:
+            logger.exception("Language detection for check-in failed")
+        return self.container.settings.default_language
+
     async def _tick(self) -> None:
         settings = self.container.settings
         tz = ZoneInfo(settings.timezone)
@@ -83,7 +94,8 @@ class CheckinScheduler:
             facts = await self.container.memory.retrieve_relevant_facts(
                 user_id, "what is the user up to lately", top_k=3
             )
-            system = build_checkin_prompt(now=now, facts=facts)
+            language = await self._detect_user_language(user_id)
+            system = build_checkin_prompt(now=now, facts=facts, language=language)
             messages = [
                 {"role": "system", "content": system},
                 {

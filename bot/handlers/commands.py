@@ -40,8 +40,6 @@ async def _handle_referral(message: Message, container: Container, user_id: int)
     settings = container.settings
     if settings.referral_reward_days:
         await container.billing.grant(referrer_id, "premium", settings.referral_reward_days)
-    if settings.referral_reward_credits:
-        await container.billing.add_credits(referrer_id, settings.referral_reward_credits)
     try:
         await container.bot.send_message(referrer_id, "cineva s-a înscris cu linkul tău 🎉 mulțumesc!")
     except Exception:
@@ -93,20 +91,18 @@ async def on_memory(message: Message, container: Container) -> None:
 
 @router.message(Command("status"))
 async def on_status(message: Message, container: Container) -> None:
-    """Show the user's subscription tier, expiry, credits and daily usage."""
+    """Show the user's subscription tier, expiry and daily usage."""
     user_id = message.from_user.id
     billing = container.billing
     db = container.db
     settings = container.settings
 
     tier = await billing.tier(user_id)
-    credits = await billing.credits(user_id)
     owner = await billing.is_owner(user_id)
 
     tz = ZoneInfo(settings.timezone)
     today = datetime.now(tz).strftime("%Y-%m-%d")
     sfw_used = await db.get_usage(user_id, "sfw_selfie", today)
-    nsfw_used = await db.get_usage(user_id, "nsfw_image", today)
 
     tier_labels = {"free": "Free", "premium": "Premium 💕", "super": "Super Premium 🔥"}
     lines = ["💎 uite ce avem:"]
@@ -126,15 +122,6 @@ async def on_status(message: Message, container: Container) -> None:
     else:
         sfw_limit = settings.sfw_free_daily_limit
     lines.append(f"• selfie-uri azi: {sfw_used}/{sfw_limit}")
-
-    if tier == "super" or owner:
-        lines.append(f"• poze speciale azi: {nsfw_used}/{settings.super_nsfw_daily_limit}")
-        lines.append(f"• poze speciale în rezervă: {credits}")
-    elif credits > 0:
-        # Credits (e.g. referral rewards) also work without Super.
-        lines.append(f"• poze speciale în rezervă: {credits}")
-    else:
-        lines.append("• poze speciale: doar Super Premium 🔥")
 
     await message.answer("\n".join(lines))
 
@@ -183,8 +170,6 @@ async def on_referral(message: Message, container: Container) -> None:
     settings = container.settings
     if settings.referral_reward_days:
         lines.append(f"• recompensă: {settings.referral_reward_days} zile Premium / invitat")
-    if settings.referral_reward_credits:
-        lines.append(f"• recompensă: {settings.referral_reward_credits} poze speciale / invitat")
     await message.answer("\n".join(lines))
 
 

@@ -12,18 +12,13 @@ from bot.db.database import Database
 
 PAYWALL_VOICE = "îmi place să-ți vorbesc, dar vocea mea e doar pentru cei cu Premium 😏 apasă pe buton"
 PAYWALL_SFW = "mai multe selfie-uri? fă upgrade la Premium și îți trimit câte vrei 💕"
-PAYWALL_AGE = "conținutul ăsta e doar pentru majori (18+). confirmă vârsta înainte"
-PAYWALL_SUPER = "pozele astea sunt doar pentru Super Premium 🔥"
-PAYWALL_NSFW_EXTRA = "ai terminat pozele speciale de azi, dragule 😏 mai poți lua câteva"
 
 
 TIER_RANK = {"free": 0, "premium": 1, "super": 2}
 
-# Where an allowed NSFW/SFW generation is "paid" from (so it can be undone).
+# Where an allowed SFW generation is "paid" from (so it can be undone).
 SOURCE_OWNER = "owner"
 SOURCE_DAILY = "daily"
-SOURCE_CREDIT = "credit"
-SOURCE_TRIAL = "trial"
 
 
 @dataclass
@@ -86,12 +81,6 @@ class BillingService:
     async def is_super(self, user_id: int) -> bool:
         return (await self.tier(user_id)) == "super"
 
-    async def is_age_verified(self, user_id: int) -> bool:
-        if await self.is_owner(user_id):
-            return True
-        row = await self.db.get_billing(user_id)
-        return bool(row and row.get("age_verified"))
-
     def _price(self, tier: str) -> int:
         if tier == "super":
             return self.settings.super_premium_stars
@@ -153,31 +142,18 @@ class BillingService:
             else:
                 await self.db.set_tier(user_id, current_tier, until.isoformat())
 
-    async def add_credits(self, user_id: int, count: int) -> None:
-        await self.db.add_nsfw_credits(user_id, count)
-
-    async def remove_credits(self, user_id: int, count: int) -> None:
-        await self.db.remove_nsfw_credits(user_id, count)
-
-    async def mark_age_verified(self, user_id: int) -> None:
-        await self.db.set_age_verified(user_id)
-
     def _today(self) -> str:
         return datetime.now(ZoneInfo(self.settings.timezone)).strftime("%Y-%m-%d")
 
     async def _used(self, user_id: int, kind: str) -> int:
         return await self.db.get_usage(user_id, kind, self._today())
 
-    async def credits(self, user_id: int) -> int:
-        row = await self.db.get_billing(user_id)
-        return int(row.get("nsfw_credits") or 0) if row else 0
-
     @staticmethod
     def _usage_key(kind: str) -> str:
-        return "nsfw_image" if kind == "nsfw" else "sfw_selfie"
+        return "sfw_selfie"
 
     async def check(self, user_id: int, kind: str) -> AccessResult:
-        """Decide (read-only) whether ``kind`` (voice/sfw/nsfw) is allowed now.
+        """Decide (read-only) whether ``kind`` (voice/sfw) is allowed now.
 
         For image generation use :meth:`reserve` / :meth:`release` instead —
         they book the slot atomically *before* the (slow, paid) generation.
@@ -203,25 +179,6 @@ class BillingService:
                 return AccessResult(True, source=SOURCE_DAILY)
             return AccessResult(False, PAYWALL_SFW)
 
-        if kind == "nsfw":
-            if not await self.is_age_verified(user_id):
-                return AccessResult(False, PAYWALL_AGE)
-            # Super users spend their included daily allowance first, so bought
-            # credits are kept for when the allowance runs out.
-            if tier == "super" and (
-                await self._used(user_id, "nsfw_image") < self.settings.super_nsfw_daily_limit
-            ):
-                return AccessResult(True, source=SOURCE_DAILY)
-            # NSFW credits work for any age-verified user (bought or referral reward).
-            if await self.credits(user_id) > 0:
-                return AccessResult(True, use_credit=True, source=SOURCE_CREDIT)
-            if tier == "super":
-                return AccessResult(False, PAYWALL_NSFW_EXTRA)
-            # Free trial: a few free NSFW images for new users, then hard paywall.
-            if await self.db.get_trial_nsfw_used(user_id) < self.settings.free_trial_nsfw_count:
-                return AccessResult(True, source=SOURCE_TRIAL)
-            return AccessResult(False, PAYWALL_SUPER)
-
         return AccessResult(True)
 
     async def reserve(self, user_id: int, kind: str) -> AccessResult:
@@ -235,11 +192,6 @@ class BillingService:
             if not result.allowed or kind == "voice" or result.source == SOURCE_OWNER:
                 return result
             result.day = self._today()
-            if result.source == SOURCE_CREDIT:
-                if not await self.db.consume_nsfw_credit(user_id):
-                    return AccessResult(False, PAYWALL_NSFW_EXTRA)
-            elif result.source == SOURCE_TRIAL:
-                await self.db.increment_trial_nsfw(user_id)
             # Daily usage is always recorded (also drives /status and stats).
             await self.db.increment_usage(user_id, self._usage_key(kind), result.day)
             return result
@@ -249,10 +201,6 @@ class BillingService:
         if not result.allowed or kind == "voice" or result.source in (None, SOURCE_OWNER):
             return
         async with self._lock:
-            if result.source == SOURCE_CREDIT:
-                await self.db.add_nsfw_credits(user_id, 1)
-            elif result.source == SOURCE_TRIAL:
-                await self.db.decrement_trial_nsfw(user_id)
             await self.db.decrement_usage(
                 user_id, self._usage_key(kind), result.day or self._today()
             )

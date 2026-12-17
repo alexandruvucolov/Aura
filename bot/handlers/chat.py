@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import random
-import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
@@ -25,13 +22,12 @@ from bot.container import Container
 from bot.persona import (
     FALLBACK_REPLIES,
     IDENTITY_REPLIES,
-    NSFW_CANNED_REPLIES,
     PHOTO_ACK_REPLIES,
-    SELFIE_APPEARANCE_BASE,
     SELFIE_REPLIES,
     VOICE_REPLIES,
     build_selfie_prompt,
     build_system_prompt,
+    pick,
 )
 from bot.services import images, llm, media, stt
 
@@ -44,8 +40,6 @@ DEBOUNCE_MAX = 4.0
 TYPING_CHAR_SECONDS = 0.05
 TYPING_MAX_SECONDS = 4.0
 TYPING_MIN_SECONDS = 0.4
-
-_UPLOAD_KEY_RE = re.compile(r"[0-9a-f]{12}")
 
 
 async def _send_bubbles(bot, db, user_id: int, bubbles: list[str]) -> None:
@@ -74,12 +68,6 @@ def _image_buttons(image_id: int) -> InlineKeyboardMarkup:
             ]
         ]
     )
-
-
-def _undress_trigger(text: str, trigger: str) -> bool:
-    lowered = text.lower()
-    words = [w.strip().lower() for w in trigger.split(",")]
-    return any(w and w in lowered for w in words)
 
 
 async def _save_and_send(
@@ -144,28 +132,12 @@ async def _generate_billed(
             await billing.release(user_id, kind, access)
 
 
-async def _handle_undress(container: Container, user_id: int, image_bytes: bytes) -> None:
-    """Generate a nude version of an uploaded photo (img2img) and send it."""
-    prompt = (
-        f"nude photograph of {SELFIE_APPEARANCE_BASE}, "
-        "same pose, angle and background as the uploaded photo, "
-        "completely naked, fully nude, full body, detailed hands, detailed feet, "
-        "photorealistic, sharp focus"
-    )
+async def _generate_selfie(container: Container, user_id: int, combined: str) -> None:
+    prompt = build_selfie_prompt(combined)
     await _generate_billed(
-        container, user_id, "nsfw",
-        lambda: media.generate_undress(image_bytes, prompt),
-        save_kind="undress", prompt=prompt, context=None, with_buttons=False,
-    )
-
-
-async def _generate_selfie(container: Container, user_id: int, combined: str, nsfw: bool) -> None:
-    prompt = build_selfie_prompt(combined, nsfw=nsfw)
-    kind = "nsfw" if nsfw else "sfw"
-    await _generate_billed(
-        container, user_id, kind,
-        lambda: media.generate_selfie(prompt, use_nsfw_lora=nsfw),
-        save_kind=kind, prompt=prompt, context=combined,
+        container, user_id, "sfw",
+        lambda: media.generate_selfie(prompt),
+        save_kind="sfw", prompt=prompt, context=combined,
     )
 
 
@@ -181,26 +153,24 @@ async def _regenerate(callback: CallbackQuery, container: Container, *, same_pro
     except (ValueError, IndexError):
         return
     row = await container.db.get_image(image_id)
-    if not row or row["user_id"] != user_id or row["kind"] not in ("sfw", "nsfw"):
+    if not row or row["user_id"] != user_id or row["kind"] != "sfw":
         await container.bot.send_message(user_id, "nu am găsit poza.")
         return
-    kind = row["kind"]
-    nsfw = kind == "nsfw"
     if same_prompt and row["prompt"]:
         prompt = row["prompt"]
     else:
-        prompt = build_selfie_prompt(row["context"] or "", nsfw=nsfw)
+        prompt = build_selfie_prompt(row["context"] or "")
     await _generate_billed(
-        container, user_id, kind,
-        lambda: media.generate_selfie(prompt, use_nsfw_lora=nsfw),
-        save_kind=kind, prompt=prompt, context=row["context"],
+        container, user_id, "sfw",
+        lambda: media.generate_selfie(prompt),
+        save_kind="sfw", prompt=prompt, context=row["context"],
     )
 
 
 ALREADY_GENERATING = "deja generez, așteaptă puțin 😅"
 
 # Users currently generating an image — so repeated taps / requests don't
-# queue more (paid) RunPod / FAL jobs in parallel.
+# queue more (paid) FAL jobs in parallel.
 _generating: set[int] = set()
 # Strong refs to fire-and-forget tasks (asyncio only keeps weak references,
 # so an unreferenced task can be garbage-collected mid-flight).
@@ -296,45 +266,37 @@ class Debouncer:
         db = container.db
         bot = container.bot
         combined = "\n".join(texts)
+        language = await llm.detect_language(combined)
         should_selfie = _should_selfie(combined)
         should_voice = _should_voice(combined)
         # Natural-language media requests the keyword list misses ("I'd like to
         # hear your voice", "show me what you look like"). Only asked when the
-        # cheap keyword check didn't already match — NSFW is never inferred.
+        # cheap keyword check didn't already match.
         if container.settings.intent_detection and not (should_selfie or should_voice):
             intent = await llm.detect_intent(combined)
             should_selfie = bool(intent.get("selfie"))
             should_voice = bool(intent.get("voice"))
-        nsfw_request = should_selfie and _is_nsfw_request(
-            combined, container.settings.nsfw_trigger
-        )
         identity_question = any(k in combined.lower() for k in IDENTITY_KEYWORDS)
 
         tz = ZoneInfo(container.settings.timezone)
         now = datetime.now(tz)
         elapsed = await container.memory.get_elapsed_since_last(user_id, now)
         facts = await container.memory.retrieve_relevant_facts(user_id, combined)
-        system = build_system_prompt(now=now, elapsed_since_last=elapsed, facts=facts)
+        system = build_system_prompt(now=now, elapsed_since_last=elapsed, facts=facts, language=language)
         history = await container.memory.get_context_messages(user_id)
 
         # Media requests use canned in-character teasers (reliable, never
         # censored) instead of the LLM — DeepSeek's filter otherwise refuses
         # ("I can't send pictures / voice"). The photo/audio itself is still
         # generated from the request below.
-        if nsfw_request:
-            reply = random.choice(NSFW_CANNED_REPLIES)
-        elif should_voice:
-            reply = random.choice(VOICE_REPLIES)
+        if should_voice:
+            reply = pick(VOICE_REPLIES, language)
         elif should_selfie:
-            reply = random.choice(SELFIE_REPLIES)
+            reply = pick(SELFIE_REPLIES, language)
         else:
             try:
-                model = None
-                if container.settings.allow_unfiltered and container.settings.uncensored_model:
-                    model = container.settings.uncensored_model
                 reply = await llm.chat(
                     [{"role": "system", "content": system}, *history],
-                    model=model,
                 )
             except Exception:
                 logger.exception("LLM chat failed")
@@ -344,7 +306,7 @@ class Debouncer:
                 # assistant" refusal — for identity/romantic questions. Fall back
                 # to a canned in-character answer so Aura never breaks character.
                 logger.warning("LLM returned empty/refusal (content filter) — using fallback")
-                reply = random.choice(IDENTITY_REPLIES if identity_question else FALLBACK_REPLIES)
+                reply = pick(IDENTITY_REPLIES if identity_question else FALLBACK_REPLIES, language)
         bubbles = llm.split_bubbles(reply) or [reply]
 
         # 1) Text reply — skipped for voice requests (the audio is the message).
@@ -354,21 +316,19 @@ class Debouncer:
 
         # 2) Then send optional media (selfie / voice) as follow-ups.
         if should_selfie:
-            kind = "nsfw" if nsfw_request else "sfw"
             if user_id in _generating:
                 await bot.send_message(user_id, ALREADY_GENERATING)
             else:
                 # Quick read-only check so the paywall shows immediately; the
                 # authoritative atomic reserve happens inside the job.
-                access = await container.billing.check(user_id, kind)
+                access = await container.billing.check(user_id, "sfw")
                 if not access.allowed:
                     await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
                 else:
-                    # Generation can take minutes (RunPod cold start) — run it
-                    # in the background so the chat keeps flowing meanwhile.
+                    # Generation runs in the background so the chat keeps flowing.
                     _spawn(_run_exclusive(
                         user_id,
-                        lambda: _generate_selfie(container, user_id, combined, nsfw_request),
+                        lambda: _generate_selfie(container, user_id, combined),
                     ))
 
         if should_voice:
@@ -377,7 +337,7 @@ class Debouncer:
                 await _send_bubbles(bot, db, user_id, bubbles)
                 await bot.send_message(user_id, access.message or "", reply_markup=_paywall_keyboard())
             else:
-                audio = await media.synthesize_voice(voice_text)
+                audio = await media.synthesize_voice(voice_text, language=language)
                 logger.info("VOICE handler: audio=%s", "None" if audio is None else f"{len(audio[0])}B {audio[1]}")
                 if audio is not None:
                     data, extension = audio
@@ -426,12 +386,6 @@ def _should_selfie(combined: str) -> bool:
     return any(keyword in lowered for keyword in SELFIE_KEYWORDS)
 
 
-def _is_nsfw_request(combined: str, trigger: str) -> bool:
-    lowered = combined.lower()
-    words = [word.strip().lower() for word in trigger.split(",")]
-    return any(word and word in lowered for word in words)
-
-
 @router.message(F.text, ~F.text.startswith("/"))
 async def on_message(message: Message, container: Container) -> None:
     user_id = message.from_user.id
@@ -445,35 +399,10 @@ async def on_message(message: Message, container: Container) -> None:
 
 @router.message(F.photo)
 async def on_photo(message: Message, container: Container) -> None:
-    """Handle an uploaded photo: auto-"undress" on trigger, else offer a button."""
-    user_id = message.from_user.id
-    photo = message.photo[-1]  # largest available size
+    """React to an uploaded photo in character (no image manipulation)."""
     caption = message.caption or ""
-    try:
-        file = await container.bot.get_file(photo.file_id)
-        raw = await container.bot.download_file(file.file_path)
-        data = raw.read() if hasattr(raw, "read") else raw
-    except Exception:
-        logger.exception("Failed to download uploaded photo")
-        await message.answer(random.choice(PHOTO_ACK_REPLIES))
-        return
-
-    if _undress_trigger(caption, container.settings.undress_trigger):
-        if not await _run_exclusive(user_id, lambda: _handle_undress(container, user_id, data)):
-            await message.answer(ALREADY_GENERATING)
-        return
-
-    if await container.billing.is_age_verified(user_id):
-        key = uuid4().hex[:12]
-        images.save_upload_bytes(container.settings, user_id, data, key)
-        reply_markup = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🔞 Dezbracă-mă", callback_data=f"undress:{key}")]
-            ]
-        )
-        await message.answer("👇", reply_markup=reply_markup)
-    else:
-        await message.answer(random.choice(PHOTO_ACK_REPLIES))
+    language = await llm.detect_language(caption) if caption else "ro"
+    await message.answer(pick(PHOTO_ACK_REPLIES, language))
 
 
 @router.message(F.voice)
@@ -502,26 +431,6 @@ async def on_voice(message: Message, container: Container) -> None:
     if container.debouncer is None:
         container.debouncer = Debouncer(container)
     await container.debouncer.enqueue(user_id, text)
-
-
-@router.callback_query(F.data.startswith("undress:"))
-async def on_undress_callback(callback: CallbackQuery, container: Container) -> None:
-    user_id = callback.from_user.id
-    key = callback.data.split(":", 1)[1]
-    # The key is attacker-controllable callback data — only accept our own
-    # hex ids so it can't be used for path traversal.
-    if not _UPLOAD_KEY_RE.fullmatch(key):
-        await callback.answer()
-        return
-    path = images.image_path(container.settings, f"{user_id}/uploads/{key}.jpg")
-    if not os.path.exists(path):
-        await callback.answer("poza a expirat, trimite-o din nou 😅", show_alert=True)
-        return
-    with open(path, "rb") as f:
-        data = f.read()
-    await _generate_guarded(
-        callback, lambda: _handle_undress(container, user_id, data), start_text="generez poza... 🔞"
-    )
 
 
 @router.callback_query(F.data.startswith("regen:"))

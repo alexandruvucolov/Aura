@@ -32,8 +32,6 @@ CURRENCY = "XTR"  # Telegram Stars
 # already-sent invoices — never rename them.
 PAYLOAD_PREMIUM = "premium_30"
 PAYLOAD_SUPER = "super_30"
-PAYLOAD_NSFW_PACK = "nsfw_5"
-PAYLOAD_NSFW_ONE = "nsfw_1"
 
 
 @dataclass(frozen=True)
@@ -44,7 +42,6 @@ class Product:
     stars: int
     tier: str | None = None  # subscription tier granted
     days: int = 0  # subscription days granted
-    credits: int = 0  # NSFW credits granted
 
 
 def get_product(payload: str, container: Container) -> Product | None:
@@ -58,27 +55,17 @@ def get_product(payload: str, container: Container) -> Product | None:
         ),
         PAYLOAD_SUPER: Product(
             PAYLOAD_SUPER, f"Aura Super Premium ({days} zile)",
-            f"Tot + poze speciale pentru {days} de zile", s.super_premium_stars, tier="super", days=days,
-        ),
-        PAYLOAD_NSFW_PACK: Product(
-            PAYLOAD_NSFW_PACK, f"Pack {s.nsfw_pack_size} poze speciale",
-            f"{s.nsfw_pack_size} poze speciale în plus", s.nsfw_pack_stars, credits=s.nsfw_pack_size,
-        ),
-        PAYLOAD_NSFW_ONE: Product(
-            PAYLOAD_NSFW_ONE, "1 poză specială", "1 poză specială în plus",
-            s.nsfw_extra_stars, credits=1,
+            f"Tot + mai multe selfie-uri pentru {days} de zile", s.super_premium_stars, tier="super", days=days,
         ),
     }
     return catalog.get(payload)
 
 
-def _menu_keyboard(container: Container, age_verified: bool, is_super: bool) -> InlineKeyboardMarkup:
+def _menu_keyboard(container: Container, is_super: bool) -> InlineKeyboardMarkup:
     s = container.settings
     rows: list[list[InlineKeyboardButton]] = []
     if s.miniapp_url:
         rows.append([InlineKeyboardButton(text="Deschide Aura 💎", web_app=WebAppInfo(url=s.miniapp_url))])
-    if not age_verified:
-        rows.append([InlineKeyboardButton(text="Sunt major (18+) ✅", callback_data="confirm_18")])
     days = s.subscription_days
     # A Super user buying Premium would only get a pro-rated Super extension —
     # don't offer it; they renew Super instead.
@@ -90,19 +77,12 @@ def _menu_keyboard(container: Container, age_verified: bool, is_super: bool) -> 
         + (" (prelungire)" if is_super else ""),
         callback_data="buy_super",
     )])
-    # Extra NSFW packs only for Super users (the paid NSFW tier).
-    if is_super and age_verified:
-        rows.append([InlineKeyboardButton(
-            text=f"Pack {s.nsfw_pack_size} poze — {s.nsfw_pack_stars}⭐", callback_data="buy_nsfw5")])
-        rows.append([InlineKeyboardButton(
-            text=f"1 poză — {s.nsfw_extra_stars}⭐", callback_data="buy_nsfw1")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _menu_markup_for(container: Container, user_id: int) -> InlineKeyboardMarkup:
-    age_verified = await container.billing.is_age_verified(user_id)
     is_super = await container.billing.is_super(user_id)
-    return _menu_keyboard(container, age_verified, is_super)
+    return _menu_keyboard(container, is_super)
 
 
 
@@ -111,8 +91,7 @@ async def on_premium(message: Message, container: Container) -> None:
     text = (
         "hei, vrei mai mult de la mine? 😏\n\n"
         "• <b>Premium</b> — voce + selfie-uri (limita zilnică generoasă)\n"
-        "• <b>Super Premium</b> — tot ce e mai sus + pozele speciale, doar 18+\n"
-        "• poze speciale în plus — cumpără un pack când rămâi fără\n\n"
+        "• <b>Super Premium</b> — tot ce e mai sus + mai multe selfie-uri zilnice\n\n"
         "alege:"
     )
     await message.answer(
@@ -131,23 +110,9 @@ async def on_open_premium(callback: CallbackQuery, container: Container) -> None
     )
 
 
-@router.callback_query(F.data == "confirm_18")
-async def on_confirm_18(callback: CallbackQuery, container: Container) -> None:
-    await container.billing.mark_age_verified(callback.from_user.id)
-    await callback.answer("gata, mulțumesc 😏")
-    try:
-        await callback.message.edit_reply_markup(
-            reply_markup=await _menu_markup_for(container, callback.from_user.id)
-        )
-    except Exception:  # message too old / markup unchanged
-        logger.debug("confirm_18: could not edit markup", exc_info=True)
-
-
 _BUY_CALLBACKS = {
     "buy_premium": PAYLOAD_PREMIUM,
     "buy_super": PAYLOAD_SUPER,
-    "buy_nsfw5": PAYLOAD_NSFW_PACK,
-    "buy_nsfw1": PAYLOAD_NSFW_ONE,
 }
 
 
@@ -156,9 +121,6 @@ async def on_buy(callback: CallbackQuery, container: Container) -> None:
     product = get_product(_BUY_CALLBACKS[callback.data], container)
     if product is None:  # pragma: no cover - catalog and callbacks are in sync
         await callback.answer()
-        return
-    if product.credits and not await container.billing.is_super(callback.from_user.id):
-        await callback.answer("pozele speciale sunt doar pentru Super Premium 🔥", show_alert=True)
         return
     await callback.answer()
     await container.bot.send_invoice(
@@ -181,8 +143,6 @@ async def validate_pre_checkout(
     if currency != CURRENCY or total_amount != product.stars:
         # Stale invoice (price changed since it was sent).
         return "prețul s-a schimbat. deschide din nou /premium pentru oferta actuală"
-    if product.credits and not await container.billing.is_age_verified(user_id):
-        return "pozele speciale sunt doar pentru majori (18+). confirmă vârsta în /premium"
     return None
 
 
@@ -226,8 +186,6 @@ async def fulfil_payment(
         return None
     if product.tier:
         await container.billing.grant(user_id, product.tier, product.days)
-    if product.credits:
-        await container.billing.add_credits(user_id, product.credits)
     logger.info("Payment %s: user %s bought %s for %s⭐", charge_id, user_id, payload, total_amount)
     return product
 
@@ -272,13 +230,9 @@ async def on_successful_payment(message: Message, container: Container) -> None:
             local = until.astimezone(ZoneInfo(container.settings.timezone))
             until_txt = " până pe " + local.strftime("%d.%m.%Y")
         if tier == "super":
-            await message.answer(f"mhm, Super Premium 🔥{until_txt} — acum poți cere și pozele speciale")
+            await message.answer(f"mhm, Super Premium 🔥{until_txt} — mai multe selfie-uri zilnice")
         else:
             await message.answer(f"gata, ești Premium 💕{until_txt} — cere-mi voce și selfie-uri")
-    elif product.credits == 1:
-        await message.answer("ți-am adăugat o poză specială 😏")
-    else:
-        await message.answer(f"ți-am adăugat {product.credits} poze speciale 😏")
 
 
 
@@ -289,11 +243,8 @@ async def apply_refund(container: Container, charge_id: str) -> dict | None:
         return None
     product = get_product(payment["payload"], container)
     user_id = payment["user_id"]
-    if product is not None:
-        if product.tier:
-            await container.billing.revoke(user_id, product.tier, product.days)
-        if product.credits:
-            await container.billing.remove_credits(user_id, product.credits)
+    if product is not None and product.tier:
+        await container.billing.revoke(user_id, product.tier, product.days)
     logger.info("Refund applied for charge %s (user %s, %s)", charge_id, user_id, payment["payload"])
     return payment
 

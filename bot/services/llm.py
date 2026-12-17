@@ -50,6 +50,47 @@ _REFUSAL_PATTERNS = (
 )
 
 
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+_RO_DIACRITICS_RE = re.compile(r"[ăâîșțĂÂÎȘȚ]")
+
+
+async def detect_language(text: str, *, model: str | None = None) -> str:
+    """Detect the user's language: ``"ro"``, ``"ru"`` or ``"en"``.
+
+    Routing rule: Romanian stays Romanian, Russian stays Russian, and everything
+    else (English, Spanish, French, ...) is answered in English.
+
+    Cyrillic and Romanian diacritics are cheap, deterministic signals that skip
+    the LLM; anything ambiguous goes through a tiny classification call.
+    """
+    if _CYRILLIC_RE.search(text):
+        return "ru"
+    if _RO_DIACRITICS_RE.search(text):
+        return "ro"
+    settings = get_settings()
+    system = (
+        "Detect the language of the user's message. Reply with ONLY one token: "
+        "'ro' for Romanian, 'ru' for Russian, or 'en' for English or ANY other "
+        "language (Spanish, French, etc. all map to 'en')."
+    )
+    try:
+        response = await get_client().chat.completions.create(
+            model=model or settings.summary_model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
+            temperature=0.0,
+            max_tokens=5,
+        )
+        content = (response.choices[0].message.content or "").strip().lower()
+        if content.startswith("ru"):
+            return "ru"
+        if content.startswith("ro"):
+            return "ro"
+        return "en"
+    except Exception:
+        logger.exception("Language detection failed")
+        return "ro"  # preserve the Romanian-first default
+
+
 def get_client() -> AsyncOpenAI:
     """Return a lazily-created AsyncOpenAI client pointed at OpenRouter."""
     global _client
@@ -109,13 +150,13 @@ async def detect_intent(text: str, *, model: str | None = None) -> dict:
     Lets Aura understand natural phrasing ("I'd like to hear your voice",
     "show me what you look like") instead of only fixed trigger phrases.
 
-    Only flags *requests for Aura to send* media — the NSFW trigger stays a
-    strict keyword check in the caller, so the model can never imply nudity.
+    Only flags *requests for Aura to send* media — the caller keeps content
+    gated by keyword checks, so the model only decides intent, never content.
     Returns ``{"voice": bool, "selfie": bool}``; on any failure both are False.
     """
     settings = get_settings()
     system = (
-        "You classify the user's LATEST message (Romanian or English). "
+        "You classify the user's LATEST message (Romanian, Russian or English). "
         "Answer ONLY with JSON, no other text: {\"voice\": true|false, \"selfie\": true|false}.\n"
         "\"voice\": the user wants Aura to SEND them a voice message or hear her voice.\n"
         "\"selfie\": the user wants Aura to SEND them a photo/selfie of herself.\n"

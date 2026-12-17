@@ -22,9 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
     checkin_cooldown_until TEXT,
     messages_since_extraction INTEGER NOT NULL DEFAULT 0,
     tier TEXT NOT NULL DEFAULT 'free',
-    premium_until TEXT,
-    nsfw_credits INTEGER NOT NULL DEFAULT 0,
-    age_verified INTEGER NOT NULL DEFAULT 0
+    premium_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS usage (
@@ -115,9 +113,6 @@ class Database:
         for name, ddl in (
             ("tier", "TEXT NOT NULL DEFAULT 'free'"),
             ("premium_until", "TEXT"),
-            ("nsfw_credits", "INTEGER NOT NULL DEFAULT 0"),
-            ("age_verified", "INTEGER NOT NULL DEFAULT 0"),
-            ("trial_nsfw_used", "INTEGER NOT NULL DEFAULT 0"),
             ("created_at", "TEXT"),
         ):
             if name not in cols:
@@ -259,7 +254,7 @@ class Database:
     # ── billing / entitlements ─────────────────────────────────────────
     async def get_billing(self, user_id: int) -> dict | None:
         cursor = await self.conn.execute(
-            "SELECT user_id, tier, premium_until, nsfw_credits, age_verified "
+            "SELECT user_id, tier, premium_until "
             "FROM users WHERE user_id = ?",
             (user_id,),
         )
@@ -273,43 +268,6 @@ class Database:
             "ON CONFLICT(user_id) DO UPDATE SET "
             "tier = excluded.tier, premium_until = excluded.premium_until",
             (user_id, tier, premium_until),
-        )
-        await self.conn.commit()
-
-    async def add_nsfw_credits(self, user_id: int, count: int) -> None:
-        await self.conn.execute(
-            "INSERT INTO users (user_id, nsfw_credits) VALUES (?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET "
-            "nsfw_credits = nsfw_credits + excluded.nsfw_credits",
-            (user_id, count),
-        )
-        await self.conn.commit()
-
-    async def consume_nsfw_credit(self, user_id: int) -> bool:
-        """Atomically take one credit. Returns False if the user had none left."""
-        cursor = await self.conn.execute(
-            "UPDATE users SET nsfw_credits = nsfw_credits - 1 "
-            "WHERE user_id = ? AND nsfw_credits > 0",
-            (user_id,),
-        )
-        consumed = cursor.rowcount > 0
-        await cursor.close()
-        await self.conn.commit()
-        return consumed
-
-    async def remove_nsfw_credits(self, user_id: int, count: int) -> None:
-        """Take back credits (e.g. after a refund), never going below zero."""
-        await self.conn.execute(
-            "UPDATE users SET nsfw_credits = MAX(0, nsfw_credits - ?) WHERE user_id = ?",
-            (count, user_id),
-        )
-        await self.conn.commit()
-
-    async def set_age_verified(self, user_id: int) -> None:
-        await self.conn.execute(
-            "INSERT INTO users (user_id, age_verified) VALUES (?, 1) "
-            "ON CONFLICT(user_id) DO UPDATE SET age_verified = 1",
-            (user_id,),
         )
         await self.conn.commit()
 
@@ -414,30 +372,6 @@ class Database:
         await cursor.close()
         return int(row["referrer_id"]) if row else None
 
-    # ── free trial (NSFW) ──────────────────────────────────────────────
-    async def get_trial_nsfw_used(self, user_id: int) -> int:
-        cursor = await self.conn.execute(
-            "SELECT trial_nsfw_used FROM users WHERE user_id = ?", (user_id,)
-        )
-        row = await cursor.fetchone()
-        await cursor.close()
-        return int(row["trial_nsfw_used"]) if row else 0
-
-    async def increment_trial_nsfw(self, user_id: int) -> None:
-        await self.conn.execute(
-            "INSERT INTO users (user_id, trial_nsfw_used) VALUES (?, 1) "
-            "ON CONFLICT(user_id) DO UPDATE SET trial_nsfw_used = trial_nsfw_used + 1",
-            (user_id,),
-        )
-        await self.conn.commit()
-
-    async def decrement_trial_nsfw(self, user_id: int) -> None:
-        await self.conn.execute(
-            "UPDATE users SET trial_nsfw_used = MAX(0, trial_nsfw_used - 1) WHERE user_id = ?",
-            (user_id,),
-        )
-        await self.conn.commit()
-
     # ── payments / revenue ──────────────────────────────────────────────
     async def record_payment(
         self,
@@ -504,9 +438,7 @@ class Database:
             "total_users": await scalar("SELECT COUNT(*) FROM users"),
             "new_today": await scalar("SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (day + "%",)),
             "active_today": await scalar("SELECT COUNT(*) FROM users WHERE last_interaction LIKE ?", (day + "%",)),
-            "age_verified": await scalar("SELECT COUNT(*) FROM users WHERE age_verified = 1"),
             "referrals": await scalar("SELECT COUNT(*) FROM referrals"),
-            "credits_outstanding": await scalar("SELECT COALESCE(SUM(nsfw_credits), 0) FROM users"),
             # Only *active* subscriptions — the tier column is never reset on
             # expiry, so filter on premium_until (SQLite normalises the offset).
             "tiers": {
@@ -526,8 +458,7 @@ class Database:
             "images_total": await scalar("SELECT COUNT(*) FROM images"),
             "images_today": await scalar("SELECT COUNT(*) FROM images WHERE created_at LIKE ?", (day + "%",)),
             "images_by_kind": {
-                kind: await scalar("SELECT COUNT(*) FROM images WHERE kind = ?", (kind,))
-                for kind in ("sfw", "nsfw", "undress")
+                "sfw": await scalar("SELECT COUNT(*) FROM images WHERE kind = 'sfw'"),
             },
             "revenue_total": await scalar("SELECT COALESCE(SUM(stars), 0) FROM payments WHERE refunded = 0"),
             "revenue_today": await scalar(

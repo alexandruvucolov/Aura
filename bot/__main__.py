@@ -68,7 +68,7 @@ async def main() -> None:
         await set_default_commands(bot)
         try:
             await bot.set_my_description(
-                "Companion AI (18+) — chat, voce și poze. Personaj fictiv."
+                "Companion AI — chat, voce și poze. Personaj fictiv."
             )
         except Exception:
             logger.exception("Failed to set bot description")
